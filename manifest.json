@@ -1,0 +1,25 @@
+{
+  "manifest_version": 3,
+  "name": "PageLeaf",
+  "version": "0.1.2",
+  "description": "Download the current page in reader-mode style as an EPUB. Local-first, no server, no account.",
+  "permissions": [
+    "activeTab",
+    "scripting"
+  ],
+  "action": {
+    "default_title": "PageLeaf: Download reader-mode EPUB"
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "commands": {
+    "_execute_action": {
+      "suggested_key": {
+        "default": "Ctrl+Shift+K",
+        "mac": "Command+Shift+K"
+      },
+      "description": "Download current page in reader-mode style as EPUB"
+    }
+  }
+}
