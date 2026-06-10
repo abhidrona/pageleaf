@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "PageLeaf",
-  "version": "0.1.2",
-  "description": "Download the current page in reader-mode style as an EPUB. Local-first, no server, no account.",
+  "version": "0.1.3",
+  "description": "Download a clean, reflowable reader-mode EPUB from the current page. Local-first, no server, no account.",
   "permissions": [
     "activeTab",
     "scripting"

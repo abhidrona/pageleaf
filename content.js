@@ -114,7 +114,7 @@
       clone.querySelectorAll?.(selector).forEach((el) => el.remove());
     }
 
-    const candidates = Array.from(clone.querySelectorAll?.("article, main, [role='main'], section, div") || []);
+    const candidates = Array.from(clone.querySelectorAll?.("article, main, [role='main'], section, div, td") || []);
     const best = pickBestCandidate(candidates);
 
     if (!best) return null;
@@ -183,6 +183,7 @@
 
     if (el.matches("article")) score += 30;
     if (el.matches("main, [role='main']")) score += 20;
+    if (el.matches("td") && words > 500) score += 25;
     if (/article|post|entry|content|story|body|reader/.test(classAndId)) score += 20;
     if (/comment|footer|header|nav|sidebar|menu|related|promo|ad|share|subscribe/.test(classAndId)) score -= 35;
 
@@ -274,18 +275,26 @@
 
     const el = node;
     const originalTag = el.tagName.toLowerCase();
+
+    if (["script", "style", "noscript", "iframe", "form", "input", "button", "select", "textarea", "svg", "canvas"].includes(originalTag)) {
+      return "";
+    }
+
+    // Kindle renders HTML layout tables as fixed-width blocks, which can make old pages
+    // like paulgraham.com look clipped/narrow instead of full-page and reflowable.
+    // PageLeaf is a reader-mode EPUB exporter, so flatten layout/table wrappers into blocks.
+    if (["table", "thead", "tbody", "tfoot", "tr", "td", "th"].includes(originalTag)) {
+      const children = Array.from(el.childNodes).map((child) => serializeNode(child)).join("");
+      return children.trim() ? `<div>${children}</div>` : "";
+    }
+
     const allowed = new Set([
       "p", "div", "section", "article", "main", "span",
       "h1", "h2", "h3", "h4", "h5", "h6",
       "ul", "ol", "li", "blockquote", "pre", "code",
       "strong", "b", "em", "i", "u", "s", "sup", "sub",
-      "a", "img", "figure", "figcaption", "br", "hr",
-      "table", "thead", "tbody", "tfoot", "tr", "td", "th"
+      "a", "img", "figure", "figcaption", "br", "hr"
     ]);
-
-    if (["script", "style", "noscript", "iframe", "form", "input", "button", "select", "textarea", "svg", "canvas"].includes(originalTag)) {
-      return "";
-    }
 
     const tag = allowed.has(originalTag) ? normalizeTag(originalTag) : "span";
 
@@ -311,13 +320,6 @@
     if (tag === "a") {
       const href = absolutizeUrl(el.getAttribute("href") || "");
       if (href) attrs.push(`href="${escapeXml(href)}"`);
-    }
-
-    if (["td", "th"].includes(tag)) {
-      const colspan = numericAttr(el.getAttribute("colspan"));
-      const rowspan = numericAttr(el.getAttribute("rowspan"));
-      if (colspan) attrs.push(`colspan="${colspan}"`);
-      if (rowspan) attrs.push(`rowspan="${rowspan}"`);
     }
 
     return `<${tag}${attrs.length ? " " + attrs.join(" ") : ""}>${children}</${tag}>`;
@@ -372,11 +374,11 @@
       },
       {
         path: "OEBPS/style.css",
-        data: `body {\n  font-family: serif;\n  line-height: 1.55;\n  margin: 5%;\n}\nh1, h2, h3, h4 {\n  line-height: 1.25;\n}\nimg {\n  max-width: 100%;\n  height: auto;\n}\n.source {\n  font-size: 0.85em;\n  color: #666;\n  border-bottom: 1px solid #ddd;\n  padding-bottom: 1em;\n  margin-bottom: 1.5em;\n}\npre, code {\n  white-space: pre-wrap;\n}\nblockquote {\n  border-left: 3px solid #999;\n  padding-left: 1em;\n  margin-left: 0;\n}`
+        data: `@page {\n  margin: 0;\n}\nbody {\n  font-family: serif;\n  line-height: 1.5;\n  margin: 0;\n  padding: 0;\n}\narticle {\n  margin: 0;\n  padding: 0;\n}\np {\n  margin: 0 0 1em 0;\n}\nh1, h2, h3, h4 {\n  line-height: 1.25;\n  margin: 0 0 0.8em 0;\n}\ndiv {\n  margin: 0;\n  padding: 0;\n}\nimg {\n  max-width: 100%;\n  height: auto;\n}\n.source {\n  font-size: 0.8em;\n  color: #666;\n  border-bottom: 1px solid #ddd;\n  padding-bottom: 0.8em;\n  margin-bottom: 1.2em;\n}\npre, code {\n  white-space: pre-wrap;\n}\nblockquote {\n  border-left: 3px solid #999;\n  padding-left: 1em;\n  margin-left: 0;\n}`
       },
       {
         path: "OEBPS/article.xhtml",
-        data: `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE html>\n<html xmlns="http://www.w3.org/1999/xhtml" lang="${safeLang}">\n<head>\n  <title>${safeTitle}</title>\n  <link rel="stylesheet" type="text/css" href="style.css" />\n</head>\n<body>\n  <h1>${safeTitle}</h1>\n  <p class="source">By ${safeAuthor}<br />Source: <a href="${safeUrl}">${safeUrl}</a><br />Extracted using: ${safeExtraction}</p>\n  <article>\n${input.contentHtml || `<p>${escapeXml(input.textContent || "")}</p>`}\n  </article>\n</body>\n</html>`
+        data: `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE html>\n<html xmlns="http://www.w3.org/1999/xhtml" lang="${safeLang}">\n<head>\n  <title>${safeTitle}</title>\n  <meta name="viewport" content="width=device-width, initial-scale=1.0" />\n  <link rel="stylesheet" type="text/css" href="style.css" />\n</head>\n<body>\n  <h1>${safeTitle}</h1>\n  <p class="source">By ${safeAuthor}<br />Source: <a href="${safeUrl}">${safeUrl}</a><br />Extracted using: ${safeExtraction}</p>\n  <article>\n${input.contentHtml || `<p>${escapeXml(input.textContent || "")}</p>`}\n  </article>\n</body>\n</html>`
       },
       {
         path: "OEBPS/nav.xhtml",

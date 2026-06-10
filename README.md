@@ -1,10 +1,10 @@
 # PageLeaf
 
-Version: 0.1.2
+Version: 0.1.3
 
-Documentation update: PageLeaf is a simple utility to download the current page in reader mode as an EPUB.
+PageLeaf is a simple utility to download the current page in reader mode as a clean, reflowable EPUB.
 
-PageLeaf is a tiny local-first Chrome/Brave extension that downloads the current page in reader-mode style as an EPUB.
+PageLeaf is a tiny local-first Chrome/Brave extension that downloads the current page in reader-mode style as a clean, reflowable EPUB.
 
 It is built for a simple personal workflow:
 
@@ -16,7 +16,7 @@ Open article → click PageLeaf → reader-mode EPUB downloads
 
 Sending bookmarked articles to Kindle should not require a SaaS account, a complex read-later workflow, or broad browser permissions.
 
-PageLeaf does one thing: it turns the current page into a reader-mode-style EPUB download after you click the extension.
+PageLeaf does one thing: it turns the current page into a reader-mode-style EPUB download after you click the extension. It does not try to preserve the website layout; it creates a Kindle-friendly, reflowable reading document.
 
 ## Privacy
 
@@ -47,6 +47,8 @@ PageLeaf downloads the page as a reader-mode-style EPUB using this extraction or
 2. Selected text, if you selected enough content before clicking.
 3. Local Readability-like extraction.
 4. Raw article/main/body fallback.
+
+PageLeaf also flattens old HTML layout tables into normal blocks so pages like old blog essays render as full-width, reflowable Kindle text instead of fixed-width web tables.
 
 ### Brave Speedreader
 
@@ -99,6 +101,7 @@ This is intentionally v0.1:
 
 - Remote images are referenced, not embedded.
 - Some JavaScript-heavy or paywalled pages may extract poorly.
+- The output is reader-mode EPUB, not a pixel-perfect screenshot of the original web page.
 - EPUB is downloaded locally; PageLeaf does not automatically email it to Kindle.
 - No bookmark queue or daily digest yet.
 
