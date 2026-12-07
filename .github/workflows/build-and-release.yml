@@ -1,0 +1,123 @@
+name: Build and Release
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: build-and-release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Dependency security audit
+        run: npm audit --audit-level=high
+
+      - name: Build Chromium and Firefox extensions
+        run: npm run build
+
+      - name: Run test suite
+        run: npm test
+
+      - name: Package Chromium and Firefox builds
+        run: |
+          mkdir -p dist
+          node scripts/package-chromium.mjs dist/PageLeaf-Chromium.zip
+          node scripts/package-firefox.mjs dist/PageLeaf-Firefox.zip
+          (cd dist && sha256sum PageLeaf-Chromium.zip PageLeaf-Firefox.zip > SHA256SUMS.txt)
+          cat dist/SHA256SUMS.txt
+
+      - name: Read package version
+        id: version
+        run: |
+          VERSION="$(node -p "require('./package.json').version")"
+          CHROME_VERSION="$(node -p "require('./extension/manifest.json').version")"
+          FIREFOX_VERSION="$(node -p "require('./firefox-extension/manifest.json').version")"
+          if [ "$VERSION" != "$CHROME_VERSION" ] || [ "$VERSION" != "$FIREFOX_VERSION" ]; then
+            echo "Version mismatch: package.json=$VERSION, extension=$CHROME_VERSION, firefox=$FIREFOX_VERSION" >&2
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: pageleaf-builds
+          path: |
+            dist/PageLeaf-Chromium.zip
+            dist/PageLeaf-Firefox.zip
+            dist/SHA256SUMS.txt
+          retention-days: 14
+
+  release:
+    needs: build-and-test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository (with tags)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Download verified build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: pageleaf-builds
+          path: dist
+
+      - name: Determine next release tag
+        id: tag
+        env:
+          VERSION: ${{ needs.build-and-test.outputs.version }}
+        run: |
+          BASE_TAG="v${VERSION}"
+          if ! git rev-parse -q --verify "refs/tags/${BASE_TAG}" >/dev/null; then
+            NEXT_TAG="${BASE_TAG}"
+          else
+            N=1
+            while git rev-parse -q --verify "refs/tags/${BASE_TAG}.${N}" >/dev/null; do
+              N=$((N + 1))
+            done
+            NEXT_TAG="${BASE_TAG}.${N}"
+          fi
+          echo "tag=${NEXT_TAG}" >> "$GITHUB_OUTPUT"
+          echo "Selected release tag: ${NEXT_TAG}"
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          gh release create "$TAG" \
+            dist/PageLeaf-Chromium.zip \
+            dist/PageLeaf-Firefox.zip \
+            dist/SHA256SUMS.txt \
+            --target "$GITHUB_SHA" \
+            --title "PageLeaf $TAG" \
+            --latest \
+            --generate-notes

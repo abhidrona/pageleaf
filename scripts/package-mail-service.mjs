@@ -17,5 +17,5 @@ try{
   await add(temp);
   const bytes=await zip.generateAsync({type:'nodebuffer',compression:'DEFLATE'}),check=await JSZip.loadAsync(bytes,{checkCRC32:true});
   assert.ok(check.file('package-lock.json'));assert.ok(check.file('server/mail-service.mjs'));assert.equal(check.file('server/local-config.json'),null);assert.equal(check.file('server/.env'),null);
-  const output=path.join(root,'..','PageLeaf_Mail_Service.zip');await writeFile(output,bytes);console.log(JSON.stringify({file:output,bytes:bytes.length,version:source.version,configurationIncluded:false}));
+  const output=path.resolve(process.argv[2]||path.join(root,'..','PageLeaf_Mail_Service.zip'));await mkdir(path.dirname(output),{recursive:true});await writeFile(output,bytes);console.log(JSON.stringify({file:output,bytes:bytes.length,version:source.version,configurationIncluded:false}));
 }finally{await rm(temp,{recursive:true,force:true});}

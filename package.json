@@ -13,6 +13,7 @@
     "eval:images": "python3 scripts/fetch-eval-images.py && node scripts/evaluate-images.mjs",
     "test:expanded-layout": "node scripts/expanded-layout-smoke.mjs",
     "package:chromium": "npm run build && node scripts/package-chromium.mjs",
+    "package:firefox": "npm run build && node scripts/package-firefox.mjs",
     "setup:mail": "node server/setup.mjs",
     "mail": "node server/mail-service.mjs",
     "test:email-ui": "node scripts/email-smoke.mjs",

@@ -1,4 +1,4 @@
-import {readdir,readFile,writeFile,mkdtemp,rm} from 'node:fs/promises';
+import {readdir,readFile,writeFile,mkdtemp,rm,mkdir} from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import assert from 'node:assert/strict';
@@ -66,5 +66,6 @@ try{
   assert.equal(JSON.parse(await readFile(path.join(temp,'manifest.json'),'utf8')).version,manifest.version);
   assert.ok((await readFile(path.join(temp,manifest.action.default_popup))).length);
 }finally{await rm(temp,{recursive:true,force:true});}
+await mkdir(path.dirname(output),{recursive:true});
 await writeFile(output,bytes);
 console.log(JSON.stringify({file:output,version:manifest.version,bytes:bytes.length,files:entries.length,rootManifest:true,crcAndReferences:'passed'}));

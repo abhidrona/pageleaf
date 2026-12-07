@@ -31,21 +31,29 @@ In URL-fetch mode, PageLeaf downloads the HTML directly (omitting cookies/referr
 
 HTML formatting preserves data tables (stacking wide simple tables into labeled rows on compact/standard profiles) while flattening single-cell prose layout tables into reflowable paragraphs.
 
-## Install Locally
+## Install (Latest Release)
 
-No Node/npm step is needed to load the prebuilt extension.
+Download the prebuilt browser package from the **[Latest GitHub Release](https://github.com/abhidrona/pageleaf/releases/latest)**:
+
+- **Chrome / Brave / Edge:** [Download `PageLeaf-Chromium.zip`](https://github.com/abhidrona/pageleaf/releases/latest/download/PageLeaf-Chromium.zip)
+- **Firefox (v128+):** [Download `PageLeaf-Firefox.zip`](https://github.com/abhidrona/pageleaf/releases/latest/download/PageLeaf-Firefox.zip)
+- **Checksums:** [`SHA256SUMS.txt`](https://github.com/abhidrona/pageleaf/releases/latest/download/SHA256SUMS.txt)
+
+No Node/npm step is needed to install the extension.
 
 ### Chrome / Brave / Edge
-1. Open `chrome://extensions`, `brave://extensions`, or `edge://extensions`.
-2. Enable **Developer mode**.
-3. If upgrading from PageLeaf `0.1.x` (which loaded from the repo root), **remove** the old card first.
-4. Click **Load unpacked** and select the **`extension/`** folder (the folder directly containing `manifest.json`).
-5. Pin PageLeaf to the toolbar.
+1. Unzip `PageLeaf-Chromium.zip` into a permanent folder (or use the `extension/` folder if cloned locally).
+2. Open `chrome://extensions`, `brave://extensions`, or `edge://extensions`.
+3. Enable **Developer mode**.
+4. If upgrading from PageLeaf `0.1.x` (which loaded from the repo root), **remove** the old card first.
+5. Click **Load unpacked** and select the extracted folder (the folder directly containing `manifest.json`).
+6. Pin PageLeaf to the toolbar.
 
 ### Firefox (v128+)
-1. Open `about:debugging#/runtime/this-firefox`.
-2. Click **Load Temporary Add-on…** and select **`firefox-extension/manifest.json`**.
-3. Pin PageLeaf from the Extensions menu.
+1. Unzip `PageLeaf-Firefox.zip` (or use `firefox-extension/` if cloned locally).
+2. Open `about:debugging#/runtime/this-firefox`.
+3. Click **Load Temporary Add-on…** and select `manifest.json` inside the extracted folder.
+4. Pin PageLeaf from the Extensions menu.
 
 > Temporary Firefox add-ons unload when the browser restarts, which can clear IndexedDB queue data. Export any EPUBs you want to keep.
 
@@ -73,11 +81,21 @@ Requires Node.js 22+.
 ```bash
 npm ci
 npm run build            # copies src/ and vendor/ into extension/ and firefox-extension/
-npm test                 # runs 31 unit tests (conversion, extraction, URL fetch, mail service, hybrid quick-download)
+npm test                 # runs 39 unit & security tests
 npm run package:chromium # creates and verifies a standalone Chromium ZIP
+npm run package:firefox  # creates and verifies a standalone Firefox ZIP
+npm run package:mail     # creates a standalone local mail-service ZIP (no credentials)
 npm run eval:blogs       # runs 12 real-blog extraction regressions (requires Python 3)
 ```
 
 After running `npm run build`, click **Reload** on the PageLeaf card in `chrome://extensions`, `brave://extensions`, or `about:debugging#/runtime/this-firefox`.
+
+## CI & Automatic Releases
+
+Every push and pull request to `main` runs [.github/workflows/build-and-release.yml](.github/workflows/build-and-release.yml):
+
+1. Runs `npm ci`, `npm audit --audit-level=high`, `npm run build`, and `npm test` (39 unit & security tests).
+2. Packages and verifies both browser archives (`PageLeaf-Chromium.zip` and `PageLeaf-Firefox.zip`) plus `SHA256SUMS.txt`.
+3. On every passing push to `main`, automatically creates the next release tag (`v<version>`, or `v<version>.N` for subsequent pushes on the same version) and publishes it as the **[Latest Release](https://github.com/abhidrona/pageleaf/releases/latest)** — keeping the download links above automatically up to date.
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/EVALUATION.md](docs/EVALUATION.md), and [docs/VALIDATION.md](docs/VALIDATION.md) for architecture and validation details.
