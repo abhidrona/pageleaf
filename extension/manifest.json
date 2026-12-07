@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "PageLeaf",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "Turn articles into clean, offline, reflowable EPUBs with 1-click download, reading queue, and optional Kindle email delivery.",
   "permissions": [
     "activeTab",

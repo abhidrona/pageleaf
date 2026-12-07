@@ -1,6 +1,6 @@
 # PageLeaf
 
-Version: 0.6.0
+Version: 0.7.0
 
 PageLeaf is a local-first Chrome, Brave, Edge, and Firefox extension that turns web articles into clean, offline, reflowable EPUBs.
 
