@@ -1,9 +1,29 @@
 /* Shared extraction for independently fetched documents and browser capture. */
 (function(root){
-  const cleanupSelector='script,style,nav,form,button,input,select,textarea,[role="dialog"],[role="navigation"],[hidden],.advertisement,.adsbygoogle,[data-ad-slot],[aria-label="Advertisement"],#comments,.comment-list';
+  const cleanupSelector='script,style,nav,form,button,input,select,textarea,[role="dialog"],[role="navigation"],[hidden],.advertisement,.adsbygoogle,[data-ad-slot],[aria-label="Advertisement"],#comments,.comment-list,.content-gate-obscure';
+  const gateSelector='[class*="content-gate" i],[id*="content-gate" i],[class*="paywall" i],[id*="paywall" i],[data-testid*="paywall" i],.gh-post-upgrade-cta,.gh-paid-content-cta,[class*="regwall" i],[class*="reg-wall" i],[class*="meter-wall" i],[class*="meteredContent" i],[class*="member-gate" i],[class*="subscriber-only" i],[class*="members-only" i],[class*="locked-content" i]';
+  const obscureSelector='.content-gate-obscure,[class*="paywall-fade" i],[class*="truncate-fade" i],[class*="content-fade" i]';
+  const gateTextPattern=/\b(access the full (transcript|article|post|story|episode|content)|continue reading|read the (full|rest of)|unlock (this|the) (full )?(article|post|story|transcript|episode)|this (post|article|transcript|story|episode) is for (paid )?(subscribers|members)|for (paid )?(subscribers|members) only|already a (paid )?(subscriber|member)|(?:log ?in|sign ?in|register|subscribe)\b.{0,80}\b(?:to (?:read|view|unlock|access|continue)|for full access))\b/i;
   const fail=(message,code)=>Object.assign(new Error(message),{code});
   const normalizeText=input=>String(input||'').replace(/\s+/g,' ').trim();
   const wordCount=input=>normalizeText(input).split(/\s+/).filter(Boolean).length;
+  function spacedText(el){
+    const parts=[];
+    const walker=el.ownerDocument.createTreeWalker(el,4);
+    while(walker.nextNode())parts.push(walker.currentNode.nodeValue||'');
+    return normalizeText(parts.join(' '));
+  }
+  function hasGateText(el){
+    if(el.matches('html,body,main')||el.closest('script,style,template,[hidden]'))return false;
+    const text=spacedText(el);
+    return text.length>=10&&text.length<=1500&&gateTextPattern.test(text);
+  }
+  function detectAccessGate(doc,container,words){
+    if(container?.querySelector(obscureSelector))return true;
+    if(container&&[...container.querySelectorAll(gateSelector)].some(hasGateText))return true;
+    if(words<1200&&[...doc.querySelectorAll(gateSelector)].some(hasGateText))return true;
+    return false;
+  }
   function getLinkDensity(el){
     const textLength=normalizeText(el.textContent||'').length||1;
     const linkTextLength=[...el.querySelectorAll('a')].map(a=>a.textContent||'').join(' ').length;
@@ -126,6 +146,12 @@
         const related=container.querySelector('#recommended-posts');
         if(related){for(let node=related;node;){const next=node.nextSibling;node.remove();node=next;}}
         extractor='vogels-article-body-v1';known=true;
+      }else if(host==='colossus.com'&&doc.querySelector('article.transcript .transcript__content')){
+        container=doc.querySelector('article.transcript .transcript__content').cloneNode(true);
+        container.querySelectorAll('.transcript__speaker').forEach(span=>{
+          const strong=doc.createElement('strong');strong.textContent=span.textContent;span.replaceWith(strong);
+        });
+        extractor='colossus-transcript-v1';known=true;
       }else if(browserReader){
         container=browserReader.node.cloneNode(true);extractor='browser-reader-mode';
       }else{
@@ -141,6 +167,8 @@
       if(raw&&wordCount(raw.textContent||'')>=80){container=raw.cloneNode(true);extractor='raw-page';}
     }
     if(!container || container.textContent.trim().length<150)throw fail('The fetched HTML does not contain a readable full article. A rendered-page fetch is needed.','NEEDS_RENDERING');
+    const accessGated=detectAccessGate(doc,container,wordCount(container.textContent||''));
+    if(mode==='url'&&accessGated)throw fail('This page appears to require signing in or membership. Retrying with your browser session.','ACCESS_GATED');
     const richContent=container.querySelectorAll('svg,math,canvas,video,iframe').length;
     container.querySelectorAll(cleanupSelector).forEach(n=>n.remove());
     container.querySelectorAll('noscript').forEach(n=>n.remove());
@@ -151,11 +179,12 @@
     const title=reader?.title||source.title||parsedURL.hostname;
     const author=reader?.byline||doc.querySelector('meta[name="author"]')?.content||(host==='paulgraham.com'?'Paul Graham':host==='martinfowler.com'?'Martin Fowler':'');
     const signals=[];
+    if(accessGated)signals.push('This page appears gated behind a login or membership wall. Sign in on the site in your browser, then use Reload with page rendering or Capture open page.');
     if(doc.querySelector('link[rel="next"]'))signals.push('Possible pagination: all pages have not been verified.');
     if([...source.querySelectorAll('button,a')].some(n=>/^(load more|continue reading|read full (article|story))$/i.test(n.textContent.trim())))signals.push('A continuation control exists; check whether more article text is available.');
     if(richContent)signals.push('Embedded media, live charts, or equations may need a fallback.');
     if(!known)signals.push('Completeness has not been independently verified for this site.');
-    return {id:crypto.randomUUID(),title,author,site:reader?.siteName||parsedURL.hostname,published:reader?.publishedTime||'',url:canonicalURL.href,originalURL:url,html:box.innerHTML,lang:reader?.lang||source.documentElement.lang||'und',dir:reader?.dir||source.documentElement.dir||'ltr',savedAt:Date.now(),words:info.words,warnings:[...info.warnings,...signals],assets:{},extraction:{mode,extractor,status:signals.length?'review_required':'extracted',completeVerified:false}};
+    return {id:crypto.randomUUID(),title,author,site:reader?.siteName||parsedURL.hostname,published:reader?.publishedTime||'',url:canonicalURL.href,originalURL:url,html:box.innerHTML,lang:reader?.lang||source.documentElement.lang||'und',dir:reader?.dir||source.documentElement.dir||'ltr',savedAt:Date.now(),words:info.words,warnings:[...info.warnings,...signals],assets:{},extraction:{mode,extractor,status:signals.length?'review_required':'extracted',completeVerified:false,accessGated}};
   }
   root.PageboundExtract={fromDocument};
   root.PageLeafExtract=root.PageboundExtract;

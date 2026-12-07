@@ -7,6 +7,8 @@ import nodemailer from 'nodemailer';
 import JSZip from 'jszip';
 
 export const MAX_EPUB_BYTES=20*1024*1024;
+const MAX_ENTRY_UNPACKED=32*1024*1024;
+const MAX_TOTAL_UNPACKED=64*1024*1024;
 const fail=(status,message,extra={})=>Object.assign(new Error(message),{status,extra});
 const email=/^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?\.[A-Za-z]{2,}$/;
 export function kindleDestination(value){
@@ -26,52 +28,128 @@ export function configFromEnv(env=process.env){
   if(!host||!Number.isInteger(smtpPort)||smtpPort<1||smtpPort>65535)throw Error('Set SMTP_HOST and a valid SMTP_PORT.');
   if(allowLocal&&!loopback)throw Error('Unencrypted SMTP is allowed only for a local test inbox.');
   if(!allowLocal&&(!env.SMTP_USER||!env.SMTP_PASS))throw Error('Set SMTP_USER and SMTP_PASS in the service environment.');
-  return validateConfig({apiToken:env.DELIVERY_API_TOKEN,sender:env.SENDER_EMAIL,kindleAddress:env.KINDLE_EMAIL,dataDir:path.resolve(env.DELIVERY_DATA_DIR||'server/data'),listenHost:env.LISTEN_HOST||'127.0.0.1',listenPort:Number(env.LISTEN_PORT||8931),smtp:{host,port:smtpPort,secure:smtpPort===465,requireTLS:!allowLocal,ignoreTLS:allowLocal,auth:allowLocal&&!env.SMTP_USER?undefined:{user:env.SMTP_USER,pass:env.SMTP_PASS},connectionTimeout:10000,greetingTimeout:10000,socketTimeout:30000,logger:false,debug:false}});
+  return validateConfig({apiToken:env.DELIVERY_API_TOKEN,sender:env.SENDER_EMAIL,kindleAddress:env.KINDLE_EMAIL,dataDir:path.resolve(env.DELIVERY_DATA_DIR||'server/data'),listenHost:env.LISTEN_HOST||'127.0.0.1',listenPort:Number(env.LISTEN_PORT||8931),smtp:{host,port:smtpPort,secure:smtpPort===465,requireTLS:!allowLocal,ignoreTLS:allowLocal,tls:allowLocal?undefined:{minVersion:'TLSv1.2',rejectUnauthorized:true},auth:allowLocal&&!env.SMTP_USER?undefined:{user:env.SMTP_USER,pass:env.SMTP_PASS},connectionTimeout:10000,greetingTimeout:10000,socketTimeout:30000,logger:false,debug:false}});
+}
+function isSafeZipPath(name){
+  if(!name||typeof name!=='string')return false;
+  if(name.startsWith('/')||name.includes('\\')||/[\x00-\x1f\x7f]/.test(name)||/^[A-Za-z]:/.test(name))return false;
+  if(name.split('/').includes('..'))return false;
+  return true;
+}
+function readBoundedEntry(entry,maxEntryBytes,budget){
+  return new Promise((resolve,reject)=>{
+    let entrySize=0,settled=false;
+    const chunks=[];
+    const stream=entry.nodeStream('nodebuffer');
+    const abort=err=>{
+      if(settled)return;
+      settled=true;
+      try{stream.pause();}catch{}
+      reject(err);
+    };
+    stream.on('data',chunk=>{
+      if(settled)return;
+      entrySize+=chunk.length;
+      budget.total+=chunk.length;
+      if(entrySize>maxEntryBytes||budget.total>MAX_TOTAL_UNPACKED){
+        abort(fail(400,'The expanded EPUB exceeds the service limit.'));
+        return;
+      }
+      if(budget.collect)chunks.push(chunk);
+    });
+    stream.on('error',()=>abort(fail(400,'The EPUB ZIP checksum or compression stream is invalid.')));
+    stream.on('end',()=>{
+      if(settled)return;
+      settled=true;
+      resolve(budget.collect?Buffer.concat(chunks):null);
+    });
+  });
 }
 export async function validateEPUB(base64){
   if(typeof base64!=='string'||base64.length>Math.ceil(MAX_EPUB_BYTES/3)*4||!base64.length||base64.length%4||/[^A-Za-z0-9+/=]/.test(base64))throw fail(400,'Provide a valid EPUB attachment under 20 MiB.');
   const bytes=Buffer.from(base64,'base64');
   if(bytes.length<4||bytes.length>MAX_EPUB_BYTES||bytes.toString('base64')!==base64||bytes.readUInt32LE(0)!==0x04034b50)throw fail(400,'The attachment is not a supported EPUB ZIP.');
-  let zip;try{zip=await JSZip.loadAsync(bytes);}catch{throw fail(400,'The EPUB ZIP could not be read.');}
-  const entries=Object.values(zip.files);let unpacked=0;
+  let zip;try{zip=await JSZip.loadAsync(bytes,{checkCRC32:true});}catch{throw fail(400,'The EPUB ZIP could not be read.');}
+  const entries=Object.values(zip.files);let declaredUnpacked=0;
   if(entries.length>5000)throw fail(400,'The EPUB contains too many entries.');
   for(const entry of entries){
     const name=entry.unsafeOriginalName||entry.name;
-    if(name.startsWith('/')||name.includes('\\')||name.split('/').includes('..'))throw fail(400,'The EPUB contains an invalid path.');
-    const size=entry._data?.uncompressedSize||0;unpacked+=size;
-    if(size>32*1024*1024||unpacked>64*1024*1024)throw fail(400,'The expanded EPUB exceeds the service limit.');
+    if(!isSafeZipPath(name))throw fail(400,'The EPUB contains an invalid path.');
+    const size=entry._data?.uncompressedSize;
+    if(typeof size==='number'&&Number.isFinite(size)){
+      if(size<0||size>MAX_ENTRY_UNPACKED)throw fail(400,'The expanded EPUB exceeds the service limit.');
+      declaredUnpacked+=size;
+      if(declaredUnpacked>MAX_TOTAL_UNPACKED)throw fail(400,'The expanded EPUB exceeds the service limit.');
+    }
   }
   const mime=zip.file('mimetype'),container=zip.file('META-INF/container.xml');
-  if(!mime||!container||await mime.async('string')!=='application/epub+zip')throw fail(400,'The attachment is not an EPUB publication.');
-  const text=await container.async('string'),rootfile=/full-path\s*=\s*["']([^"']+)["']/.exec(text)?.[1];
-  if(!rootfile||!zip.file(rootfile)||!rootfile.endsWith('.opf'))throw fail(400,'The EPUB package document is missing.');
-  // CRC verification happens only after expansion limits have been checked.
-  try{await JSZip.loadAsync(bytes,{checkCRC32:true});}catch{throw fail(400,'The EPUB ZIP checksum is invalid.');}
+  if(!mime||!container)throw fail(400,'The attachment is not an EPUB publication.');
+  // Stream-bound actual decompressed bytes and verify CRC32 for every entry (defends against forged ZIP headers / zip bombs).
+  const budget={total:0,collect:false};
+  let mimeText='',containerText='';
+  for(const entry of entries){
+    if(entry.dir)continue;
+    if(entry===mime){
+      budget.collect=true;
+      const buf=await readBoundedEntry(entry,64,budget);
+      budget.collect=false;
+      mimeText=buf.toString('utf8');
+    }else if(entry===container){
+      budget.collect=true;
+      const buf=await readBoundedEntry(entry,64*1024,budget);
+      budget.collect=false;
+      containerText=buf.toString('utf8');
+    }else{
+      await readBoundedEntry(entry,MAX_ENTRY_UNPACKED,budget);
+    }
+  }
+  if(mimeText!=='application/epub+zip')throw fail(400,'The attachment is not an EPUB publication.');
+  const rootfile=/full-path\s*=\s*["']([^"']+)["']/.exec(containerText)?.[1];
+  if(!rootfile||!isSafeZipPath(rootfile)||!zip.file(rootfile)||!rootfile.endsWith('.opf'))throw fail(400,'The EPUB package document is missing.');
   return bytes;
 }
-function authorized(request,token){const actual=Buffer.from(request.headers.authorization||''),expected=Buffer.from('Bearer '+token);return actual.length===expected.length&&timingSafeEqual(actual,expected);}
+function tokenDigest(value){return createHash('sha256').update(String(value||'')).digest();}
+function authorized(request,token){
+  return timingSafeEqual(tokenDigest(request.headers.authorization||''),tokenDigest('Bearer '+token));
+}
+function allowedHost(hostHeader,listenHost){
+  const localBind=!listenHost||['127.0.0.1','localhost','::1'].includes(listenHost);
+  if(!localBind)return true;
+  if(!hostHeader)return false;
+  try{
+    const u=new URL('http://'+hostHeader);
+    return ['127.0.0.1','localhost','[::1]'].includes(u.hostname);
+  }catch{return false;}
+}
 function allowedOrigin(origin){if(!origin)return true;try{const u=new URL(origin);return ['chrome-extension:','moz-extension:'].includes(u.protocol)||(['http:','https:'].includes(u.protocol)&&['localhost','127.0.0.1','[::1]'].includes(u.hostname));}catch{return false;}}
-function respond(response,status,body){response.writeHead(status,{'content-type':'application/json','cache-control':'no-store','x-content-type-options':'nosniff'});response.end(JSON.stringify(body));}
+function safeAttachmentName(title){
+  const cleaned=String(title||'document').replace(/[\\/:*?"<>|\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g,'-').replace(/^[.\s-]+/,'').slice(0,120).trim();
+  return (cleaned||'document')+'.epub';
+}
+function respond(response,status,body){response.writeHead(status,{'content-type':'application/json','cache-control':'no-store','x-content-type-options':'nosniff','referrer-policy':'no-referrer','cross-origin-resource-policy':'same-site'});response.end(JSON.stringify(body));}
 async function jsonBody(request){
-  if((request.headers['content-type']||'').split(';')[0]!=='application/json')throw fail(415,'Send application/json.');
+  if((request.headers['content-type']||'').split(';')[0].trim().toLowerCase()!=='application/json')throw fail(415,'Send application/json.');
   const chunks=[];let size=0;
   for await(const chunk of request){size+=chunk.length;if(size>29*1024*1024)throw fail(413,'The request is too large.');chunks.push(chunk);}
   try{return JSON.parse(Buffer.concat(chunks).toString('utf8'));}catch{throw fail(400,'The request JSON is invalid.');}
 }
 export async function createDeliveryServer(config,{transport}={}){
   validateConfig(config);await mkdir(config.dataDir,{recursive:true,mode:0o700});
-  const mailer=transport||nodemailer.createTransport(config.smtp),recent=[];
+  const mailer=transport||nodemailer.createTransport(config.smtp),recent=[],authFailures=[];
   for(const name of await readdir(config.dataDir)){if(!/^[a-zA-Z0-9-]{16,80}\.json$/.test(name))continue;try{const job=JSON.parse(await readFile(path.join(config.dataDir,name),'utf8'));if(job.createdAt>Date.now()-3600000)recent.push(job.createdAt);}catch{}}
   const active=new Set();
   async function readJob(id){try{return JSON.parse(await readFile(path.join(config.dataDir,id+'.json'),'utf8'));}catch(e){if(e.code==='ENOENT')return null;throw fail(503,'The saved submission cannot be read. Check the service before retrying.');}}
   async function update(job){const file=path.join(config.dataDir,job.id+'.json'),temp=file+'.tmp';await writeFile(temp,JSON.stringify(job),{mode:0o600});await rename(temp,file);}
   const server=createServer(async(request,response)=>{
+    if(!allowedHost(request.headers.host,config.listenHost)){respond(response,403,{error:'Invalid Host header.'});return;}
     const origin=request.headers.origin;
     if(!allowedOrigin(origin)){respond(response,403,{error:'This browser origin is not permitted.'});return;}
     if(origin){response.setHeader('access-control-allow-origin',origin);response.setHeader('vary','Origin');}
     response.setHeader('access-control-allow-headers','Authorization, Content-Type');response.setHeader('access-control-allow-methods','GET, POST, OPTIONS');
     if(request.method==='OPTIONS'){response.writeHead(204);response.end();return;}
-    if(!authorized(request,config.apiToken)){respond(response,401,{error:'The delivery API key is invalid.'});return;}
+    while(authFailures.length&&authFailures[0]<Date.now()-60000)authFailures.shift();
+    if(authFailures.length>=30){respond(response,429,{error:'Too many invalid authentication attempts. Try again shortly.'});return;}
+    if(!authorized(request,config.apiToken)){authFailures.push(Date.now());respond(response,401,{error:'The delivery API key is invalid.'});return;}
     try{
       const url=new URL(request.url,'http://localhost');
       if(url.pathname==='/api/config'&&request.method==='GET'){respond(response,200,{sender:config.sender,kindleAddress:config.kindleAddress||'',defaultKindleAddress:config.kindleAddress||'',recipientInput:true,maxBytes:MAX_EPUB_BYTES});return;}
@@ -93,11 +171,11 @@ export async function createDeliveryServer(config,{transport}={}){
       if(recent.length>=20)throw fail(429,'The personal delivery limit is 20 submissions per hour.');
       const job={id:input.id,hash,title:input.title,sender:config.sender,kindleAddress:destination,status:'submitting',createdAt:Date.now(),message:'Submission started. If interrupted, check your sender account before sending another copy.'};
       active.add(job.id);
-      recent.push(job.createdAt);
       try{
         try{await writeFile(path.join(config.dataDir,job.id+'.json'),JSON.stringify(job),{flag:'wx',mode:0o600});}catch(e){if(e.code==='EEXIST')throw fail(409,'This submission is already recorded. Check its status.');throw e;}
+        recent.push(job.createdAt);
         try{
-          const filename=input.title.replace(/[\\/:*?"<>|]/g,'-').slice(0,120)+'.epub';
+          const filename=safeAttachmentName(input.title);
           const result=await mailer.sendMail({from:{name:'PageLeaf',address:config.sender},to:destination,subject:input.title,text:'Your reading document is attached as an EPUB.',attachments:[{filename,content:bytes,contentType:'application/epub+zip',contentDisposition:'attachment'}],disableFileAccess:true,disableUrlAccess:true});
           if(!result.accepted?.some(a=>String(a).toLowerCase()===destination.toLowerCase()))throw Object.assign(new Error('Recipient rejected'),{code:'EENVELOPE'});
           job.status='submitted';job.messageId=result.messageId;job.message='Accepted by the email provider. Amazon conversion and delivery to your Kindle are not yet confirmed.';

@@ -34,3 +34,28 @@ test('All Things Distributed retains its ending and code and removes only the re
   const a=PageboundExtract.fromDocument(doc,'https://www.allthingsdistributed.com/test.html'),box=Pagebound.cleanHTML(a.html,a.url);
   assert.match(box.textContent,/Article conclusion/);assert.equal(box.querySelector('pre').textContent,'  {"key": 1}\n  exact code');assert.doesNotMatch(box.textContent,/Recommended|unrelated/);
 });
+test('gated blog teasers trigger ACCESS_GATED on anonymous fetch and succeed cleanly with session credentials',async()=>{
+  const gatedHTML=`<html><head><title>The Future of AI Hardware - Colossus</title></head><body><article class="transcript"><header class="banner"><h3>Transcript</h3></header><div class="transcript__columns"><nav class="contents"><ul><li>Introduction</li></ul></nav><div class="transcript__content"><h2>Introduction</h2><p><span class="transcript__speaker">Patrick</span><br/>${fullText}</p><div class="content-gate-obscure"></div></div></div></article><section class="content-gate"><div class="content-gate__notice-title">Access the full transcript</div><div class="content-gate__notice-text"><a href="#login">Log In</a> or <a href="#register">register</a> to view episode transcripts.</div></section></body></html>`;
+  const fullHTML=`<html><head><title>The Future of AI Hardware - Colossus</title></head><body><article class="transcript"><header class="banner"><h3>Transcript</h3></header><div class="transcript__columns"><nav class="contents"><ul><li>Introduction</li><li>Chapter 2</li></ul></nav><div class="transcript__content"><h2>Introduction</h2><p><span class="transcript__speaker">Patrick</span><br/>${fullText}</p><h2>Nobody Believed in Two 21-Year-Olds</h2><p><span class="transcript__speaker">Gavin</span><br/>Full conversation continues to the end of the episode.</p></div></div></article></body></html>`;
+  const fetcher=async(_url,options)=>new Response(options.credentials==='include'?fullHTML:gatedHTML,{headers:{'content-type':'text/html; charset=utf-8'}});
+  await assert.rejects(fetchArticle('https://colossus.com/episode/the-future-of-ai-hardware/',{fetcher}),error=>error.code==='ACCESS_GATED');
+  const unlocked=await fetchArticle('https://colossus.com/episode/the-future-of-ai-hardware/',{fetcher,credentials:'include'});
+  assert.equal(unlocked.extraction.mode,'url-session');
+  assert.equal(unlocked.extraction.extractor,'colossus-transcript-v1');
+  assert.equal(unlocked.extraction.accessGated,false);
+  assert.match(unlocked.html,/<strong>Patrick<\/strong>/);
+  assert.match(unlocked.html,/<strong>Gavin<\/strong>/);
+  assert.match(unlocked.html,/Nobody Believed in Two 21-Year-Olds/);
+  assert.doesNotMatch(unlocked.html,/Transcript<\/h3>/);
+});
+test('generic member/paywall teasers flag ACCESS_GATED in URL mode and warn in browser mode without false positives on full articles',()=>{
+  const substackGated=new dom.window.DOMParser().parseFromString(`<title>Paid Post</title><article><p>${fullText}</p><div class="paywall"><h3>This post is for paid subscribers</h3><p>Already a paid subscriber? Sign in</p></div></article>`,'text/html');
+  assert.throws(()=>PageboundExtract.fromDocument(substackGated,'https://writer.substack.com/p/paid',{mode:'url'}),error=>error.code==='ACCESS_GATED');
+  const browserView=PageboundExtract.fromDocument(substackGated,'https://writer.substack.com/p/paid',{mode:'browser'});
+  assert.equal(browserView.extraction.accessGated,true);
+  assert.ok(browserView.warnings.some(w=>/gated behind a login or membership wall/i.test(w)));
+
+  const longFreeArticle=new dom.window.DOMParser().parseFromString(`<title>Essay on Paywalls</title><article><h1>Essay on Paywalls</h1><p>${'This is a complete public essay discussing why some publications use a paywall and how readers subscribe to independent writers. '.repeat(80)}</p></article><div class="paywall-footer"><p>Support independent writing by joining our newsletter.</p></div>`,'text/html');
+  const ok=PageboundExtract.fromDocument(longFreeArticle,'https://blog.example.com/essay',{mode:'url'});
+  assert.equal(ok.extraction.accessGated,false);
+});

@@ -33,21 +33,34 @@ function renderArticle(){
   $('#empty').hidden=!!current;$('#editor').hidden=!current;if(!current)return;
   $('#title').textContent=current.title;$('#byline').textContent=[current.author,current.published?new Date(current.published).toLocaleDateString():null].filter(Boolean).join(' · ');
   $('#article-meta').textContent=`${current.site} · ${current.words.toLocaleString()} words · ${Math.max(1,Math.ceil(current.words/220))} min read`;
-  $('#source').href=current.url;
+  $('#source').href=engine.safeURL(current.url)||'#';
   const body=engine.cleanHTML(current.html,current.url);
   [...body.querySelectorAll(BLOCKS)].forEach((node,i)=>node.dataset.pbKey=String(i));
   if($('#profile').value==='compact')engine.stackWideTables(body,3);else if($('#profile').value==='standard')engine.stackWideTables(body,5);
+  // Namespace preview IDs so untrusted article content cannot clobber extension UI IDs.
+  const previewIds=new Map();
+  body.querySelectorAll('[id]').forEach(el=>{
+    const orig=el.id;
+    const safe=`pb-preview-${orig}`;
+    previewIds.set(orig,safe);
+    el.id=safe;
+  });
+  body.querySelectorAll('a[href^="#"]').forEach(a=>{
+    const raw=a.getAttribute('href').slice(1);
+    let target=raw;try{target=decodeURIComponent(raw);}catch{}
+    if(previewIds.has(target))a.setAttribute('href','#'+previewIds.get(target));
+  });
   for(const img of body.querySelectorAll('img')){
     if(!$('#images').checked){img.remove();continue;}
     const src=img.getAttribute('src');const asset=current.assets?.[src];
-    if(asset)img.src=`data:${asset.type};base64,${asset.base64}`;
+    if(asset&&['image/png','image/jpeg','image/gif'].includes(asset.type))img.src=`data:${asset.type};base64,${asset.base64}`;
     else if(!/^data:image\/(png|jpeg|gif|webp|avif);base64,/.test(src || '')){
       const placeholder=document.createElement('span');placeholder.className='image-placeholder';placeholder.textContent=img.alt?`Image: ${img.alt}`:'Article image';placeholder.title='Download article images to include this image offline.';placeholder.dataset.pbKey=img.dataset.pbKey;img.replaceWith(placeholder);
     }
   }
   body.querySelectorAll('a').forEach(a=>{if(!a.getAttribute('href')?.startsWith('#')){a.target='_blank';a.rel='noreferrer';}});
   $('#body').replaceChildren(...body.childNodes);$('#reader').lang=current.lang;$('#reader').dir=current.dir==='rtl'?'rtl':'ltr';
-  $('#reader').dataset.profile=$('#profile').value;$('#reader').style.fontSize=`${$('#font').value}px`;
+  $('#reader').dataset.profile=$('#profile').value;$('#reader').dataset.font=$('#font').value;
   $('#undo').disabled=!undo.length;showWarnings(current.warnings || []);
 }
 async function persist(){current.words=engine.inspect(engine.cleanHTML(current.html,current.url)).words;await putArticle(current);await refresh();}
@@ -70,9 +83,26 @@ async function importArticle(value,{granted=false,render=false}={}){
     if(api?.permissions&&!granted){const allowed=await api.permissions.request({origins:[new URL(url).origin+'/*']});if(!allowed)throw new Error('Website access was not granted.');}
     const progress=text=>{$('#import-status').textContent=text;};progress('Fetching the complete page from its URL…');
     let article;
-    try{article=render?await renderedArticle(url,api,progress):await fetchArticle(url);}catch(error){if(!render&&error.code==='NEEDS_RENDERING')article=await renderedArticle(url,api,progress);else throw error;}
+    try{
+      article=render?await renderedArticle(url,api,progress):await fetchArticle(url);
+    }catch(error){
+      if(!render&&error.code==='ACCESS_GATED'){
+        progress('This page requires your browser session. Retrying with your signed-in session…');
+        try{
+          article=await fetchArticle(url,{credentials:'include'});
+        }catch(authError){
+          if(authError.code==='ACCESS_GATED'||authError.code==='NEEDS_RENDERING'){
+            progress('Loading the full page in a background tab with your browser session…');
+            article=await renderedArticle(url,api,progress);
+          }else throw authError;
+        }
+      }else if(!render&&error.code==='NEEDS_RENDERING'){
+        article=await renderedArticle(url,api,progress);
+      }else throw error;
+    }
     await putArticle(article);await refresh();openArticle(article.id);
-    progress(`Loaded ${article.words.toLocaleString()} words from the article URL. ${article.extraction.status==='review_required'?'Review the completeness notes below.':'Ready to review and export.'}`);
+    const note=article.extraction.accessGated?'The page still appears gated — sign in on the site first, then try Reload with page rendering or Capture open page.':article.extraction.status==='review_required'?'Review the completeness notes below.':'Ready to review and export.';
+    progress(`Loaded ${article.words.toLocaleString()} words from the article URL. ${note}`);
   }catch(error){$('#import-status').textContent=`Article import failed: ${error.message}`;}finally{setBusy(false);}
 }
 $('#import-form').addEventListener('submit',event=>{event.preventDefault();importArticle($('#article-url').value);});
@@ -81,7 +111,7 @@ async function download(items,title){
   setBusy(true);setStatus('Building your EPUB…');
   try{
     const result=await engine.makeEPUB(items,{title,profile:$('#profile').value,images:$('#images').checked});
-    const url=URL.createObjectURL(new Blob([result.bytes],{type:'application/epub+zip'}));const a=document.createElement('a');a.href=url;const safeTitle=result.title.replace(/[\\/:*?"<>|\u0000-\u001f]/g,'-').slice(0,120)||'reading';a.download=items.length===1?`${datePrefix()} - ${safeTitle}.epub`:`${safeTitle}.epub`;a.click();setTimeout(()=>URL.revokeObjectURL(url),60000);
+    const url=URL.createObjectURL(new Blob([result.bytes],{type:'application/epub+zip'}));const a=document.createElement('a');a.href=url;const safeTitle=result.title.replace(/[\\/:*?"<>|\u0000-\u001f\u202a-\u202e\u2066-\u2069]/g,'-').replace(/^\.+/, '').slice(0,120).trim()||'reading';a.download=items.length===1?`${datePrefix()} - ${safeTitle}.epub`:`${safeTitle}.epub`;a.click();setTimeout(()=>URL.revokeObjectURL(url),60000);
     showWarnings([...new Set([...items.flatMap(a=>a.warnings || []),...result.warnings])]);setStatus(`EPUB exported (${(result.bytes.length/1024).toFixed(0)} KB). Upload it with Send to Kindle, or open it in an EPUB reader.`);
   }catch(error){setStatus(`Export failed: ${error.message}`);}finally{setBusy(false);}
 }
@@ -114,4 +144,4 @@ $('#sample').addEventListener('click',async()=>{
   const article={id:crypto.randomUUID(),title:'The queue between saving and reading',author:'PageLeaf sample',site:'Sample article',url:'https://example.com/pageleaf-sample',lang:'en',dir:'ltr',savedAt:Date.now(),published:'',assets:{},warnings:[],html:`<p>Saving an article feels like a small act of optimism. There is something here worth understanding, and a future version of us will find a quiet moment to read it. The browser tab closes. The queue grows.</p><p>The problem is rarely a shortage of interesting writing. It is the distance between the moment of discovery and the place where we actually want to read. A work browser is built for switching tasks. A reading device gives a single piece of writing the room to hold our attention.</p><h2>A useful reading queue</h2><p>A small collection is often more inviting than a complete archive. Choose two essays, a tutorial, and something that surprises you. A table of contents turns those bookmarks into an evening of reading, with each article still attributed to its original author.</p><blockquote><p>A good reading workflow makes the next page easier to reach.</p></blockquote><p>The export should keep the structure that carries meaning: headings, lists, examples, captions, and links. Navigation menus and advertising belong to the website interface. They do not belong between paragraphs of an essay.</p><h2>Keep technical writing readable</h2><p>Code must remain text. Preserve whitespace and indentation, while allowing long lines to wrap visually on a narrow screen. Never insert new line breaks into the stored code just to imitate one particular device.</p><pre><code>public boolean shouldDeliver(ReadingBatch batch) {\n    return batch.isReady()\n        &amp;&amp; !batch.wasSubmitted();\n}</code></pre><p>For a simple wide table, a compact profile can display each row as a set of labeled values. This keeps the relationship between each header and its value clear. Merged cells require more care: preserve the original structure and flag it for review.</p><table><caption>A sample reading collection</caption><thead><tr><th>Article</th><th>Type</th><th>Minutes</th><th>Images</th><th>Code</th><th>Status</th></tr></thead><tbody><tr><td>Designing a queue</td><td>Essay</td><td>8</td><td>0</td><td>No</td><td>Ready</td></tr><tr><td>Reliable delivery</td><td>Tutorial</td><td>12</td><td>2</td><td>Yes</td><td>Review</td></tr></tbody></table><h2>Let the reader choose</h2><p>One person reads with large text. Another prefers generous margins. A reflowable document can support both without creating a separate file for every screen. Good formatting supplies a clear structure and leaves the comfortable details to the person holding the device.</p><p>Before exporting, scroll through the preview. If something does not belong, turn on removal mode and click the unwanted block. You can undo a removal while this article stays open. The original page remains available through its source link.</p><p>This is original sample text included to demonstrate PageLeaf. It is not an article captured from your browsing history, and it has not been sent anywhere.</p>`};article.words=engine.inspect(engine.cleanHTML(article.html,article.url)).words;await putArticle(article);await refresh();openArticle(article.id);setStatus('Sample added. Try a compact layout, remove a block, or export an EPUB.');
 });
 await refresh();const requested=params.get('id');if(prefillURL)setArticleURL(prefillURL);if(articles.length)openArticle(articles.some(a=>a.id===requested)?requested:articles[0].id,{syncURL:!prefillURL});
-if(pendingImport){setArticleURL(pendingImport);await importArticle(pendingImport,{granted:true});}
+if(pendingImport){history.replaceState(null,'',current?`?id=${encodeURIComponent(current.id)}`:'app.html');setArticleURL(pendingImport);await importArticle(pendingImport,{granted:true});}

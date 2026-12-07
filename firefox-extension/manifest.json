@@ -35,7 +35,7 @@
     "open_in_tab": true
   },
   "content_security_policy": {
-    "extension_pages": "script-src 'self'; object-src 'none'; base-uri 'none'; connect-src https: http:; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'"
+    "extension_pages": "script-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; connect-src https: http:; img-src 'self' data: blob:; style-src 'self'"
   },
   "browser_specific_settings": {
     "gecko": {

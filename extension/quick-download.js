@@ -18,7 +18,8 @@
       .replace(/\s+/g, ' ')
       .trim()
       .replace(/[\/\\?%*:|"<>]/g, '-')
-      .replace(/[\u0000-\u001f\u007f]/g, '')
+      .replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, '')
+      .replace(/^\.+/, '')
       .slice(0, 110)
       .trim();
     return cleaned || 'article';
@@ -50,10 +51,10 @@
     a.style.display = 'none';
     document.documentElement.appendChild(a);
     a.click();
+    a.remove();
 
     setTimeout(() => {
       URL.revokeObjectURL(url);
-      a.remove();
     }, 60000);
   }
 
