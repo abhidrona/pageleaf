@@ -60,7 +60,8 @@ No Node/npm step is needed to install the extension.
 ## Usage & Keyboard Shortcut
 
 - **Instant download:** press `Command+Shift+K` (`Ctrl+Shift+K` on Windows/Linux) or open the popup and click **Download EPUB now**. Manage shortcuts at `chrome://extensions/shortcuts`, `brave://extensions/shortcuts`, or Firefox `about:addons` → **Manage Extension Shortcuts**.
-- **Reading queue & offline images:** click **Fetch full article to queue** (or **Capture open page to queue** for logged-in/paywalled tabs, or **Open reading queue** to paste any URL). Inside the queue, click **Download article images** to embed images offline, toggle **Remove unwanted blocks** to clean clutter with Undo, or select multiple articles to **Export collection**.
+- **Full-page reader view:** click **Read in full page view** in the popup to open the current article directly in a distraction-free editorial reader (or click **Full page view** inside the reading queue; press `Esc` or **← Back to queue** to exit).
+- **Reading queue & offline images:** click **Capture open page to queue** (or **Open reading queue** to paste any URL). Inside the queue, click **Download article images** to embed images offline, toggle **Remove unwanted blocks** to clean clutter with Undo, or select multiple articles to **Export collection**.
 
 ## Optional: Email EPUBs to Kindle
 

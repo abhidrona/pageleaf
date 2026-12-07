@@ -195,3 +195,78 @@ test('popup forwards the active article URL when opening the reading queue', asy
   }
 });
 
+test('background quick-download command injects even when tab.url is omitted by activeTab and skips blocked browser pages', async () => {
+  const listeners = [];
+  const injected = [];
+  const queries = [];
+  const prev = { chrome: globalThis.chrome, browser: globalThis.browser };
+  try {
+    globalThis.browser = undefined;
+    globalThis.chrome = {
+      commands: {
+        onCommand: { addListener: (fn) => listeners.push(fn) }
+      },
+      tabs: {
+        query: async (q) => {
+          queries.push(q);
+          return [{ id: 55, url: 'https://example.com/article' }];
+        }
+      },
+      scripting: {
+        executeScript: async (opts) => { injected.push(opts); }
+      }
+    };
+
+    await import(`../src/background.js?bg-test=${Date.now()}`);
+    assert.equal(listeners.length, 1);
+
+    // 1) Command passed with tab.id but omitted tab.url (activeTab without "tabs" permission)
+    await listeners[0]('quick-download', { id: 42 });
+    assert.equal(injected.length, 1);
+    assert.equal(injected[0].target.tabId, 42);
+    assert.ok(injected[0].files.includes('quick-download.js'));
+
+    // 2) Command passed without tab arg falls back to lastFocusedWindow
+    await listeners[0]('quick-download');
+    assert.equal(injected.length, 2);
+    assert.equal(injected[1].target.tabId, 55);
+    assert.equal(queries[0].lastFocusedWindow, true);
+
+    // 3) Blocked internal browser pages are skipped
+    await listeners[0]('quick-download', { id: 99, url: 'chrome://extensions' });
+    assert.equal(injected.length, 2);
+  } finally {
+    globalThis.chrome = prev.chrome;
+    globalThis.browser = prev.browser;
+  }
+});
+
+test('popup removes Fetch full article to queue and exposes full-page reader view in both popup and app', async () => {
+  const popupHtml = await readFile(path.join(root, 'extension/popup.html'), 'utf8');
+  const popupDom = new JSDOM(popupHtml);
+  try {
+    assert.equal(popupDom.window.document.querySelector('#save-url'), null);
+    assert.ok(popupDom.window.document.querySelector('#quick-download'));
+    assert.ok(popupDom.window.document.querySelector('#read-full-page'));
+    assert.ok(popupDom.window.document.querySelector('#capture'));
+    assert.ok(popupDom.window.document.querySelector('#library'));
+  } finally {
+    popupDom.window.close();
+  }
+
+  const appHtml = await readFile(path.join(root, 'extension/app.html'), 'utf8');
+  const appDom = new JSDOM(appHtml);
+  try {
+    assert.ok(appDom.window.document.querySelector('#full-page'));
+    assert.ok(appDom.window.document.querySelector('#reader-bar'));
+    assert.ok(appDom.window.document.querySelector('#exit-full-page'));
+    assert.ok(appDom.window.document.querySelector('#reader-profile'));
+    assert.ok(appDom.window.document.querySelector('#reader-font'));
+    assert.ok(appDom.window.document.querySelector('#reader-download'));
+  } finally {
+    appDom.window.close();
+  }
+});
+
+
+

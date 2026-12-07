@@ -11,24 +11,35 @@ const BLOCKED_PREFIXES = [
   'file://'
 ];
 
+const QUICK_DOWNLOAD_FILES = [
+  'vendor/Readability.js',
+  'vendor/purify.min.js',
+  'vendor/jszip.min.js',
+  'core.js',
+  'extract.js',
+  'quick-download.js'
+];
+
 async function runQuickDownload(tab) {
-  if (!tab?.id) return;
-  const url = tab.url || '';
-  if (!/^https?:\/\//.test(url) || BLOCKED_PREFIXES.some((prefix) => url.startsWith(prefix))) {
+  let target = tab;
+  if (!target?.id) {
+    const [queried] = await api.tabs.query({ active: true, lastFocusedWindow: true });
+    target = queried;
+  }
+  if (!target?.id) return;
+
+  // Only reject when a URL is present and known to be non-HTTP(S)/internal.
+  // With activeTab (and no broad "tabs" permission), tab.url may be omitted
+  // even though scripting.executeScript is permitted on target.id.
+  const url = target.url || target.pendingUrl || '';
+  if (url && (!/^https?:\/\//.test(url) || BLOCKED_PREFIXES.some((prefix) => url.startsWith(prefix)))) {
     return;
   }
 
   try {
     await api.scripting.executeScript({
-      target: { tabId: tab.id },
-      files: [
-        'vendor/Readability.js',
-        'vendor/purify.min.js',
-        'vendor/jszip.min.js',
-        'core.js',
-        'extract.js',
-        'quick-download.js'
-      ]
+      target: { tabId: target.id },
+      files: QUICK_DOWNLOAD_FILES
     });
   } catch (err) {
     console.error('PageLeaf failed to inject quick-download script', err);
@@ -36,9 +47,8 @@ async function runQuickDownload(tab) {
 }
 
 if (api?.commands?.onCommand) {
-  api.commands.onCommand.addListener(async (command) => {
+  api.commands.onCommand.addListener(async (command, tab) => {
     if (command !== 'quick-download') return;
-    const [tab] = await api.tabs.query({ active: true, currentWindow: true });
     await runQuickDownload(tab);
   });
 }

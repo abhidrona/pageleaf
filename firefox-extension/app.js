@@ -7,7 +7,34 @@ function datePrefix(d=new Date()){return `${d.getFullYear()}-${String(d.getMonth
 const params=new URLSearchParams(location.search);
 const pendingImport=params.get('import');
 const prefillURL=params.get('url');
+const initialFullPage=params.get('view')==='reader';
+let fullPage=false;
 function setArticleURL(value){if(typeof value==='string'&&/^https?:\/\//.test(value.trim()))$('#article-url').value=value.trim();}
+function syncHistoryURL(){
+  if(!current){history.replaceState(null,'','app.html');return;}
+  const suffix=fullPage?'&view=reader':'';
+  history.replaceState(null,'',`?id=${encodeURIComponent(current.id)}${suffix}`);
+}
+function setFullPage(enabled,{updateHistory=true}={}){
+  fullPage=Boolean(enabled&&current);
+  document.body.classList.toggle('full-page-reader',fullPage);
+  $('#reader-bar').hidden=!fullPage;
+  $('#title').setAttribute('contenteditable',fullPage?'false':'plaintext-only');
+  if(fullPage){
+    removing=false;
+    $('#remove-mode').setAttribute('aria-pressed','false');
+    document.body.classList.remove('removing');
+    $('#reader-profile').value=$('#profile').value;
+    $('#reader-font').value=$('#font').value;
+    $('#reader-source').href=engine.safeURL(current.url)||'#';
+    $('#reader-bar-meta').textContent=`${current.site} · ${Math.max(1,Math.ceil(current.words/220))} min read`;
+    document.title=`${current.title} · PageLeaf`;
+    window.scrollTo(0,0);
+  }else{
+    document.title='PageLeaf · Your reading queue';
+  }
+  if(updateHistory)syncHistoryURL();
+}
 let articles=[],current=null,removing=false,undo=[],selected=new Set(),busy=false;
 const BLOCKS='p,h1,h2,h3,h4,h5,h6,li,figure,img,blockquote,pre,table';
 const setStatus=text=>{$('#status').textContent=text;};
@@ -28,7 +55,7 @@ function renderList(){
   updateCollection();
 }
 function updateCollection(){$('#collection').disabled=!selected.size||busy;$('#collection').textContent=selected.size?`Export collection (${selected.size})`:'Export collection';}
-function openArticle(id,{syncURL=true}={}){current=articles.find(a=>a.id===id)||null;undo=[];removing=false;$('#remove-mode').setAttribute('aria-pressed','false');document.body.classList.remove('removing');if(syncURL&&current)setArticleURL(current.originalURL||current.url);renderArticle();renderList();history.replaceState(null,'',current?`?id=${encodeURIComponent(id)}`:'app.html');}
+function openArticle(id,{syncURL=true}={}){current=articles.find(a=>a.id===id)||null;undo=[];removing=false;$('#remove-mode').setAttribute('aria-pressed','false');document.body.classList.remove('removing');if(!current&&fullPage)setFullPage(false,{updateHistory:false});if(syncURL&&current)setArticleURL(current.originalURL||current.url);renderArticle();renderList();syncHistoryURL();}
 function renderArticle(){
   $('#empty').hidden=!!current;$('#editor').hidden=!current;if(!current)return;
   $('#title').textContent=current.title;$('#byline').textContent=[current.author,current.published?new Date(current.published).toLocaleDateString():null].filter(Boolean).join(' · ');
@@ -61,6 +88,10 @@ function renderArticle(){
   body.querySelectorAll('a').forEach(a=>{if(!a.getAttribute('href')?.startsWith('#')){a.target='_blank';a.rel='noreferrer';}});
   $('#body').replaceChildren(...body.childNodes);$('#reader').lang=current.lang;$('#reader').dir=current.dir==='rtl'?'rtl':'ltr';
   $('#reader').dataset.profile=$('#profile').value;$('#reader').dataset.font=$('#font').value;
+  $('#reader-profile').value=$('#profile').value;$('#reader-font').value=$('#font').value;
+  $('#reader-source').href=engine.safeURL(current.url)||'#';
+  $('#reader-bar-meta').textContent=`${current.site} · ${Math.max(1,Math.ceil(current.words/220))} min read`;
+  if(fullPage)document.title=`${current.title} · PageLeaf`;
   $('#undo').disabled=!undo.length;showWarnings(current.warnings || []);
 }
 async function persist(){current.words=engine.inspect(engine.cleanHTML(current.html,current.url)).words;await putArticle(current);await refresh();}
@@ -75,7 +106,7 @@ $('#body').addEventListener('click',async e=>{
 });
 $('#undo').addEventListener('click',async()=>{if(!undo.length)return;current.html=undo.pop();await persist();renderArticle();setStatus('Removal undone.');});
 $('#delete').addEventListener('click',async()=>{if(!confirm(`Delete “${current.title}” from this browser?`))return;selected.delete(current.id);await deleteArticle(current.id);await refresh();openArticle(articles[0]?.id);});
-function setBusy(value){busy=value;for(const id of ['#download','#send-email','#embed','#sample','#delete','#save-title','#remove-mode','#profile','#images','#import-button','#render-again'])$(id).disabled=value;updateCollection();}
+function setBusy(value){busy=value;for(const id of ['#download','#reader-download','#full-page','#send-email','#embed','#sample','#delete','#save-title','#remove-mode','#profile','#reader-profile','#font','#reader-font','#images','#import-button','#render-again'])$(id).disabled=value;updateCollection();}
 async function importArticle(value,{granted=false,render=false}={}){
   if(busy)return;setBusy(true);
   try{
@@ -116,6 +147,12 @@ async function download(items,title){
   }catch(error){setStatus(`Export failed: ${error.message}`);}finally{setBusy(false);}
 }
 $('#download').addEventListener('click',()=>download([current]));
+$('#reader-download').addEventListener('click',()=>download([current]));
+$('#full-page').addEventListener('click',()=>setFullPage(true));
+$('#exit-full-page').addEventListener('click',()=>setFullPage(false));
+$('#reader-profile').addEventListener('change',()=>{$('#profile').value=$('#reader-profile').value;renderArticle();});
+$('#reader-font').addEventListener('change',()=>{$('#font').value=$('#reader-font').value;renderArticle();});
+document.addEventListener('keydown',(event)=>{if(event.key==='Escape'&&fullPage&&!document.querySelector('dialog[open]'))setFullPage(false);});
 const emailDelivery=await initDelivery({engine,setBusy,setStatus,showWarnings,getOptions:()=>({profile:$('#profile').value,images:$('#images').checked})});
 $('#send-email').addEventListener('click',()=>{if(!busy&&current)emailDelivery.send([current]);});
 $('#collection').addEventListener('click',()=>$('#collection-dialog').showModal());
@@ -144,4 +181,5 @@ $('#sample').addEventListener('click',async()=>{
   const article={id:crypto.randomUUID(),title:'The queue between saving and reading',author:'PageLeaf sample',site:'Sample article',url:'https://example.com/pageleaf-sample',lang:'en',dir:'ltr',savedAt:Date.now(),published:'',assets:{},warnings:[],html:`<p>Saving an article feels like a small act of optimism. There is something here worth understanding, and a future version of us will find a quiet moment to read it. The browser tab closes. The queue grows.</p><p>The problem is rarely a shortage of interesting writing. It is the distance between the moment of discovery and the place where we actually want to read. A work browser is built for switching tasks. A reading device gives a single piece of writing the room to hold our attention.</p><h2>A useful reading queue</h2><p>A small collection is often more inviting than a complete archive. Choose two essays, a tutorial, and something that surprises you. A table of contents turns those bookmarks into an evening of reading, with each article still attributed to its original author.</p><blockquote><p>A good reading workflow makes the next page easier to reach.</p></blockquote><p>The export should keep the structure that carries meaning: headings, lists, examples, captions, and links. Navigation menus and advertising belong to the website interface. They do not belong between paragraphs of an essay.</p><h2>Keep technical writing readable</h2><p>Code must remain text. Preserve whitespace and indentation, while allowing long lines to wrap visually on a narrow screen. Never insert new line breaks into the stored code just to imitate one particular device.</p><pre><code>public boolean shouldDeliver(ReadingBatch batch) {\n    return batch.isReady()\n        &amp;&amp; !batch.wasSubmitted();\n}</code></pre><p>For a simple wide table, a compact profile can display each row as a set of labeled values. This keeps the relationship between each header and its value clear. Merged cells require more care: preserve the original structure and flag it for review.</p><table><caption>A sample reading collection</caption><thead><tr><th>Article</th><th>Type</th><th>Minutes</th><th>Images</th><th>Code</th><th>Status</th></tr></thead><tbody><tr><td>Designing a queue</td><td>Essay</td><td>8</td><td>0</td><td>No</td><td>Ready</td></tr><tr><td>Reliable delivery</td><td>Tutorial</td><td>12</td><td>2</td><td>Yes</td><td>Review</td></tr></tbody></table><h2>Let the reader choose</h2><p>One person reads with large text. Another prefers generous margins. A reflowable document can support both without creating a separate file for every screen. Good formatting supplies a clear structure and leaves the comfortable details to the person holding the device.</p><p>Before exporting, scroll through the preview. If something does not belong, turn on removal mode and click the unwanted block. You can undo a removal while this article stays open. The original page remains available through its source link.</p><p>This is original sample text included to demonstrate PageLeaf. It is not an article captured from your browsing history, and it has not been sent anywhere.</p>`};article.words=engine.inspect(engine.cleanHTML(article.html,article.url)).words;await putArticle(article);await refresh();openArticle(article.id);setStatus('Sample added. Try a compact layout, remove a block, or export an EPUB.');
 });
 await refresh();const requested=params.get('id');if(prefillURL)setArticleURL(prefillURL);if(articles.length)openArticle(articles.some(a=>a.id===requested)?requested:articles[0].id,{syncURL:!prefillURL});
+if(initialFullPage&&current)setFullPage(true,{updateHistory:false});
 if(pendingImport){history.replaceState(null,'',current?`?id=${encodeURIComponent(current.id)}`:'app.html');setArticleURL(pendingImport);await importArticle(pendingImport,{granted:true});}
