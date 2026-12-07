@@ -1,0 +1,92 @@
+[
+  {
+    "file": "test-output/eval-epubs/fowler.epub",
+    "exit_code": 0,
+    "output": "Validating using EPUB version 3.4 rules.\nNo errors or warnings detected.\nMessages: 0 fatals / 0 errors / 0 warnings / 0 infos\n\nEPUBCheck completed"
+  },
+  {
+    "file": "test-output/eval-epubs/karan.epub",
+    "exit_code": 0,
+    "output": "Validating using EPUB version 3.4 rules.\nNo errors or warnings detected.\nMessages: 0 fatals / 0 errors / 0 warnings / 0 infos\n\nEPUBCheck completed"
+  },
+  {
+    "file": "test-output/eval-epubs/pg-ds.epub",
+    "exit_code": 0,
+    "output": "Validating using EPUB version 3.4 rules.\nNo errors or warnings detected.\nMessages: 0 fatals / 0 errors / 0 warnings / 0 infos\n\nEPUBCheck completed"
+  },
+  {
+    "file": "test-output/eval-epubs/pg-greatwork.epub",
+    "exit_code": 0,
+    "output": "Validating using EPUB version 3.4 rules.\nNo errors or warnings detected.\nMessages: 0 fatals / 0 errors / 0 warnings / 0 infos\n\nEPUBCheck completed"
+  },
+  {
+    "file": "test-output/eval-epubs/pg-growth.epub",
+    "exit_code": 0,
+    "output": "Validating using EPUB version 3.4 rules.\nNo errors or warnings detected.\nMessages: 0 fatals / 0 errors / 0 warnings / 0 infos\n\nEPUBCheck completed"
+  },
+  {
+    "file": "test-output/eval-epubs/pg-own.epub",
+    "exit_code": 0,
+    "output": "Validating using EPUB version 3.4 rules.\nNo errors or warnings detected.\nMessages: 0 fatals / 0 errors / 0 warnings / 0 infos\n\nEPUBCheck completed"
+  },
+  {
+    "file": "test-output/eval-epubs/vogels-document.epub",
+    "exit_code": 0,
+    "output": "Validating using EPUB version 3.4 rules.\nNo errors or warnings detected.\nMessages: 0 fatals / 0 errors / 0 warnings / 0 infos\n\nEPUBCheck completed"
+  },
+  {
+    "file": "test-output/eval-epubs/vogels-eventually.epub",
+    "exit_code": 0,
+    "output": "Validating using EPUB version 3.4 rules.\nNo errors or warnings detected.\nMessages: 0 fatals / 0 errors / 0 warnings / 0 infos\n\nEPUBCheck completed"
+  },
+  {
+    "file": "test-output/eval-epubs/vogels-simple.epub",
+    "exit_code": 0,
+    "output": "Validating using EPUB version 3.4 rules.\nNo errors or warnings detected.\nMessages: 0 fatals / 0 errors / 0 warnings / 0 infos\n\nEPUBCheck completed"
+  },
+  {
+    "file": "test-output/eval-epubs/wbw-fermi.epub",
+    "exit_code": 0,
+    "output": "Validating using EPUB version 3.4 rules.\nNo errors or warnings detected.\nMessages: 0 fatals / 0 errors / 0 warnings / 0 infos\n\nEPUBCheck completed"
+  },
+  {
+    "file": "test-output/eval-epubs/wbw-procrastination.epub",
+    "exit_code": 0,
+    "output": "Validating using EPUB version 3.4 rules.\nNo errors or warnings detected.\nMessages: 0 fatals / 0 errors / 0 warnings / 0 infos\n\nEPUBCheck completed"
+  },
+  {
+    "file": "test-output/eval-epubs/wbw-tail-end.epub",
+    "exit_code": 0,
+    "output": "Validating using EPUB version 3.4 rules.\nNo errors or warnings detected.\nMessages: 0 fatals / 0 errors / 0 warnings / 0 infos\n\nEPUBCheck completed"
+  },
+  {
+    "file": "test-output/media-epubs/vogels-document.epub",
+    "exit_code": 0,
+    "output": "Validating using EPUB version 3.4 rules.\nNo errors or warnings detected.\nMessages: 0 fatals / 0 errors / 0 warnings / 0 infos\n\nEPUBCheck completed"
+  },
+  {
+    "file": "test-output/media-epubs/vogels-eventually.epub",
+    "exit_code": 0,
+    "output": "Validating using EPUB version 3.4 rules.\nNo errors or warnings detected.\nMessages: 0 fatals / 0 errors / 0 warnings / 0 infos\n\nEPUBCheck completed"
+  },
+  {
+    "file": "test-output/media-epubs/vogels-simple.epub",
+    "exit_code": 0,
+    "output": "Validating using EPUB version 3.4 rules.\nNo errors or warnings detected.\nMessages: 0 fatals / 0 errors / 0 warnings / 0 infos\n\nEPUBCheck completed"
+  },
+  {
+    "file": "test-output/media-epubs/wbw-fermi.epub",
+    "exit_code": 0,
+    "output": "Validating using EPUB version 3.4 rules.\nNo errors or warnings detected.\nMessages: 0 fatals / 0 errors / 0 warnings / 0 infos\n\nEPUBCheck completed"
+  },
+  {
+    "file": "test-output/media-epubs/wbw-procrastination.epub",
+    "exit_code": 0,
+    "output": "Validating using EPUB version 3.4 rules.\nNo errors or warnings detected.\nMessages: 0 fatals / 0 errors / 0 warnings / 0 infos\n\nEPUBCheck completed"
+  },
+  {
+    "file": "test-output/media-epubs/wbw-tail-end.epub",
+    "exit_code": 0,
+    "output": "Validating using EPUB version 3.4 rules.\nNo errors or warnings detected.\nMessages: 0 fatals / 0 errors / 0 warnings / 0 infos\n\nEPUBCheck completed"
+  }
+]

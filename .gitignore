@@ -1,0 +1,8 @@
+node_modules/
+test-output/
+*.zip
+.DS_Store
+
+server/.env
+server/local-config.json
+server/data/

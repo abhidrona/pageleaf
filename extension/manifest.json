@@ -1,0 +1,38 @@
+{
+  "manifest_version": 3,
+  "name": "PageLeaf",
+  "version": "0.6.0",
+  "description": "Turn articles into clean, offline, reflowable EPUBs with 1-click download, reading queue, and optional Kindle email delivery.",
+  "permissions": [
+    "activeTab",
+    "scripting",
+    "unlimitedStorage"
+  ],
+  "optional_host_permissions": [
+    "https://*/*",
+    "http://*/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "PageLeaf: Download or queue EPUB"
+  },
+  "commands": {
+    "quick-download": {
+      "suggested_key": {
+        "default": "Ctrl+Shift+K",
+        "mac": "Command+Shift+K"
+      },
+      "description": "Instantly download current page as a reader-mode EPUB"
+    }
+  },
+  "options_ui": {
+    "page": "app.html",
+    "open_in_tab": true
+  },
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'none'; base-uri 'none'; connect-src https: http:; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'"
+  }
+}

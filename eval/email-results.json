@@ -1,0 +1,14 @@
+{
+  "passed": true,
+  "setup": "passed",
+  "kindleEmailField": "passed",
+  "invalidDestinationBlocked": "passed",
+  "singleEPUBToTypedAddress": "passed",
+  "collectionEPUBToChangedAddress": "passed",
+  "lostResponseRetryToOriginalAddressWithoutDuplicate": "passed",
+  "settingsAndHistoryPersistence": "passed",
+  "mobileOverflow": "passed",
+  "pageErrors": [],
+  "externalEmailsSent": 0,
+  "limit": "Local SMTP capture only. No external mail provider, Amazon conversion, installed-extension permission flow, or physical Kindle was tested."
+}

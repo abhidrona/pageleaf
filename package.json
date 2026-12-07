@@ -1,0 +1,33 @@
+{
+  "name": "pageleaf-extension",
+  "version": "0.6.0",
+  "private": true,
+  "type": "module",
+  "description": "Local-first browser extension turning web articles into clean, offline, reflowable EPUBs with 1-click download, reading queue, and optional Kindle email delivery.",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "node --test tests/*.test.mjs",
+    "test:browser": "node scripts/browser-smoke.mjs",
+    "eval:blogs": "python3 scripts/fetch-eval-sources.py && node scripts/evaluate-blogs.mjs",
+    "test:layout": "node scripts/layout-smoke.mjs",
+    "eval:images": "python3 scripts/fetch-eval-images.py && node scripts/evaluate-images.mjs",
+    "test:expanded-layout": "node scripts/expanded-layout-smoke.mjs",
+    "package:chromium": "npm run build && node scripts/package-chromium.mjs",
+    "setup:mail": "node server/setup.mjs",
+    "mail": "node server/mail-service.mjs",
+    "test:email-ui": "node scripts/email-smoke.mjs",
+    "package:mail": "node scripts/package-mail-service.mjs",
+    "package:source": "node scripts/package-source.mjs"
+  },
+  "dependencies": {
+    "@mozilla/readability": "0.6.0",
+    "dompurify": "3.3.3",
+    "jszip": "3.10.1",
+    "nodemailer": "10.6.3"
+  },
+  "devDependencies": {
+    "jsdom": "26.1.0",
+    "mailparser": "3.15.2",
+    "smtp-server": "3.21.9"
+  }
+}

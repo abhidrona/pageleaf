@@ -1,116 +1,83 @@
 # PageLeaf
 
-Version: 0.1.3
+Version: 0.6.0
 
-PageLeaf is a simple utility to download the current page in reader mode as a clean, reflowable EPUB.
+PageLeaf is a local-first Chrome, Brave, Edge, and Firefox extension that turns web articles into clean, offline, reflowable EPUBs.
 
-PageLeaf is a tiny local-first Chrome/Brave extension that downloads the current page in reader-mode style as a clean, reflowable EPUB.
+It supports two workflows in one extension:
 
-It is built for a simple personal workflow:
+1. **Instant 1-click download** — press `Command+Shift+K` (`Ctrl+Shift+K`) or click **Download EPUB now** in the popup to save the current page immediately as `YYYY-MM-DD - Article Title.epub`.
+2. **Reading queue & Kindle delivery** — fetch full articles by URL (with automatic background-tab rendering for JS-heavy pages), preview and remove clutter blocks, download & embed offline images, bundle multi-article EPUB collections, and optionally email EPUBs to Kindle via a local SMTP service.
 
-```text
-Open article → click PageLeaf → reader-mode EPUB downloads
+## Privacy & Permissions
+
+PageLeaf stays local-first. There is no hosted server, account, analytics, or cloud sync.
+
+- **`activeTab` & `scripting`** — used when you trigger instant download or capture the current page.
+- **`unlimitedStorage`** — stores your local reading queue, offline images, and delivery history in browser IndexedDB.
+- **`optional_host_permissions`** — requested **only when needed**, per site origin (when fetching an article URL, downloading offline images, or connecting to your local mail service).
+
+## Extraction Pipeline
+
+In browser capture / instant-download mode, PageLeaf uses this order:
+
+1. **User text selection** (if you highlighted ≥80 words before triggering).
+2. **Brave Speedreader / simplified reader-mode DOM** (when active).
+3. **Site-specific adapters** (Paul Graham, Martin Fowler, Karan Sharma, Wait But Why, All Things Distributed) preserving footnotes, appendices, code blocks, and sources while stripping promos and tracking pixels.
+4. **Semantic article markup & Mozilla Readability**, sanitized with DOMPurify.
+5. **Raw page fallback** (browser capture mode only).
+
+In URL-fetch mode, PageLeaf downloads the HTML directly (omitting cookies/referrers), detects JavaScript shells, and falls back to bounded background-tab rendering when needed.
+
+HTML formatting preserves data tables (stacking wide simple tables into labeled rows on compact/standard profiles) while flattening single-cell prose layout tables into reflowable paragraphs.
+
+## Install Locally
+
+No Node/npm step is needed to load the prebuilt extension.
+
+### Chrome / Brave / Edge
+1. Open `chrome://extensions`, `brave://extensions`, or `edge://extensions`.
+2. Enable **Developer mode**.
+3. If upgrading from PageLeaf `0.1.x` (which loaded from the repo root), **remove** the old card first.
+4. Click **Load unpacked** and select the **`extension/`** folder (the folder directly containing `manifest.json`).
+5. Pin PageLeaf to the toolbar.
+
+### Firefox (v128+)
+1. Open `about:debugging#/runtime/this-firefox`.
+2. Click **Load Temporary Add-on…** and select **`firefox-extension/manifest.json`**.
+3. Pin PageLeaf from the Extensions menu.
+
+> Temporary Firefox add-ons unload when the browser restarts, which can clear IndexedDB queue data. Export any EPUBs you want to keep.
+
+## Usage & Keyboard Shortcut
+
+- **Instant download:** press `Command+Shift+K` (`Ctrl+Shift+K` on Windows/Linux) or open the popup and click **Download EPUB now**. Manage shortcuts at `chrome://extensions/shortcuts`, `brave://extensions/shortcuts`, or Firefox `about:addons` → **Manage Extension Shortcuts**.
+- **Reading queue & offline images:** click **Fetch full article to queue** (or **Capture open page to queue** for logged-in/paywalled tabs, or **Open reading queue** to paste any URL). Inside the queue, click **Download article images** to embed images offline, toggle **Remove unwanted blocks** to clean clutter with Undo, or select multiple articles to **Export collection**.
+
+## Optional: Email EPUBs to Kindle
+
+PageLeaf includes a separate local Node.js mail service under `server/` so SMTP credentials never enter the browser extension.
+
+```bash
+npm ci --omit=dev
+npm run setup:mail
+npm run mail
 ```
 
-## Why this exists
+Then approve your sender email in Amazon's **Personal Document Settings**, open **Kindle email setup** in PageLeaf's reading queue, enter `http://127.0.0.1:8931` and your generated API key, and enter your `@kindle.com` address in the queue. See [docs/EMAIL_SETUP.md](docs/EMAIL_SETUP.md) for full details.
 
-Sending bookmarked articles to Kindle should not require a SaaS account, a complex read-later workflow, or broad browser permissions.
+## Develop, Build & Test
 
-PageLeaf does one thing: it turns the current page into a reader-mode-style EPUB download after you click the extension. It does not try to preserve the website layout; it creates a Kindle-friendly, reflowable reading document.
+Requires Node.js 22+.
 
-## Privacy
-
-PageLeaf does not have a server.
-
-PageLeaf does not collect, store, sell, sync, or transmit your reading data.
-
-It does **not** request:
-
-- browsing history
-- bookmarks
-- cookies
-- all website access
-- account login
-- remote API access
-- downloads permission
-
-It only requests:
-
-- `activeTab` — temporary access to the current tab after you click the extension
-- `scripting` — to run the local article extraction script on that clicked tab
-
-## Extraction order
-
-PageLeaf downloads the page as a reader-mode-style EPUB using this extraction order:
-
-1. Browser reader-mode-like DOM, if the current page already appears simplified.
-2. Selected text, if you selected enough content before clicking.
-3. Local Readability-like extraction.
-4. Raw article/main/body fallback.
-
-PageLeaf also flattens old HTML layout tables into normal blocks so pages like old blog essays render as full-width, reflowable Kindle text instead of fixed-width web tables.
-
-### Brave Speedreader
-
-If Brave Speedreader has already simplified the visible page, PageLeaf will usually reuse that simplified DOM.
-
-### Chrome Reading Mode
-
-Chrome's built-in Reading Mode lives in Chrome UI/side panel, so PageLeaf cannot directly read that panel. On Chrome, PageLeaf uses local extraction from the current page instead.
-
-## Install locally
-
-1. Unzip the bundle.
-2. Open `chrome://extensions` or `brave://extensions`.
-3. Enable **Developer mode**.
-4. Click **Load unpacked**.
-5. Select the `pageleaf-extension` folder.
-6. Pin PageLeaf in the toolbar.
-
-## Use
-
-Open an article and click the PageLeaf extension icon. PageLeaf will download the current page in reader-mode style as an EPUB.
-
-It downloads an EPUB named like:
-
-```text
-2026-06-09 - Article Title.epub
+```bash
+npm ci
+npm run build            # copies src/ and vendor/ into extension/ and firefox-extension/
+npm test                 # runs 31 unit tests (conversion, extraction, URL fetch, mail service, hybrid quick-download)
+npm run package:chromium # creates and verifies a standalone Chromium ZIP
+npm run eval:blogs       # runs 12 real-blog extraction regressions (requires Python 3)
 ```
 
-You can then send that EPUB to Kindle manually using Amazon Send to Kindle.
+After running `npm run build`, click **Reload** on the PageLeaf card in `chrome://extensions`, `brave://extensions`, or `about:debugging#/runtime/this-firefox`.
 
-## Shortcut
-
-The extension declares:
-
-```text
-Command + Shift + K on macOS
-Ctrl + Shift + K elsewhere
-```
-
-Chrome/Brave may require you to enable or change the shortcut at:
-
-```text
-chrome://extensions/shortcuts
-brave://extensions/shortcuts
-```
-
-## Limitations
-
-This is intentionally v0.1:
-
-- Remote images are referenced, not embedded.
-- Some JavaScript-heavy or paywalled pages may extract poorly.
-- The output is reader-mode EPUB, not a pixel-perfect screenshot of the original web page.
-- EPUB is downloaded locally; PageLeaf does not automatically email it to Kindle.
-- No bookmark queue or daily digest yet.
-
-## Roadmap
-
-Possible next small upgrades:
-
-- preview/edit before download
-- embed images in EPUB
-- daily digest EPUB
-- optional local queue
-- optional native Mac helper to email EPUB to Kindle
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/EVALUATION.md](docs/EVALUATION.md), and [docs/VALIDATION.md](docs/VALIDATION.md) for architecture and validation details.

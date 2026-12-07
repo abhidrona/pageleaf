@@ -1,0 +1,42 @@
+{
+  "passed": true,
+  "results": [
+    {
+      "viewport": 360,
+      "found": true,
+      "left": 24,
+      "bodyLeft": 24,
+      "width": 312,
+      "bodyWidth": 312,
+      "alignment": "left",
+      "wordSpacing": "0px",
+      "paragraphs": 101,
+      "overflow": false
+    },
+    {
+      "viewport": 600,
+      "found": true,
+      "left": 24,
+      "bodyLeft": 24,
+      "width": 552,
+      "bodyWidth": 552,
+      "alignment": "left",
+      "wordSpacing": "0px",
+      "paragraphs": 101,
+      "overflow": false
+    },
+    {
+      "viewport": 1000,
+      "found": true,
+      "left": 24,
+      "bodyLeft": 24,
+      "width": 952,
+      "bodyWidth": 952,
+      "alignment": "left",
+      "wordSpacing": "0px",
+      "paragraphs": 101,
+      "overflow": false
+    }
+  ],
+  "rtl": "passed"
+}

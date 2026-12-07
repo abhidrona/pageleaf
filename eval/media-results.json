@@ -1,0 +1,79 @@
+{
+  "evaluatedAt": "2026-12-05T03:54:46.612Z",
+  "scope": "Actual remote bytes fetched by Python using no redirects/5 MiB limit; decoded, normalized and embedded by the app imageAsset module in Chromium. Fetch permission prompts/CORS in an installed extension are not tested.",
+  "allPassed": true,
+  "cases": [
+    {
+      "id": "wbw-procrastination",
+      "title": "Why Procrastinators Procrastinate",
+      "expectedImages": 13,
+      "downloaded": 13,
+      "decodedAndEmbedded": 13,
+      "markedMissing": 0,
+      "failures": [],
+      "epubBytes": 627404,
+      "file": "test-output/media-epubs/wbw-procrastination.epub",
+      "pass": true
+    },
+    {
+      "id": "wbw-tail-end",
+      "title": "The Tail End",
+      "expectedImages": 12,
+      "downloaded": 12,
+      "decodedAndEmbedded": 12,
+      "markedMissing": 0,
+      "failures": [],
+      "epubBytes": 5203586,
+      "file": "test-output/media-epubs/wbw-tail-end.epub",
+      "pass": true
+    },
+    {
+      "id": "wbw-fermi",
+      "title": "The Fermi Paradox - Wait But Why",
+      "expectedImages": 10,
+      "downloaded": 10,
+      "decodedAndEmbedded": 10,
+      "markedMissing": 0,
+      "failures": [],
+      "epubBytes": 1173925,
+      "file": "test-output/media-epubs/wbw-fermi.epub",
+      "pass": true
+    },
+    {
+      "id": "vogels-eventually",
+      "title": "Eventually Consistent - Revisited",
+      "expectedImages": 0,
+      "downloaded": 0,
+      "decodedAndEmbedded": 0,
+      "markedMissing": 0,
+      "failures": [],
+      "epubBytes": 10958,
+      "file": "test-output/media-epubs/vogels-eventually.epub",
+      "pass": true
+    },
+    {
+      "id": "vogels-simple",
+      "title": "In S3 simplicity is table stakes",
+      "expectedImages": 1,
+      "downloaded": 1,
+      "decodedAndEmbedded": 1,
+      "markedMissing": 0,
+      "failures": [],
+      "epubBytes": 268985,
+      "file": "test-output/media-epubs/vogels-simple.epub",
+      "pass": true
+    },
+    {
+      "id": "vogels-document",
+      "title": "Document Model Support in DynamoDB: Flexibility, Availability, Performance, and Scale...Together at last",
+      "expectedImages": 0,
+      "downloaded": 0,
+      "decodedAndEmbedded": 0,
+      "markedMissing": 0,
+      "failures": [],
+      "epubBytes": 7620,
+      "file": "test-output/media-epubs/vogels-document.epub",
+      "pass": true
+    }
+  ]
+}
