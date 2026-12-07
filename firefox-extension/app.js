@@ -4,7 +4,10 @@ import {articleURL,fetchArticle,renderedArticle} from './load.js';
 import {initDelivery} from './email-ui.js';
 const $=s=>document.querySelector(s), api=globalThis.browser || globalThis.chrome, engine=globalThis.PageLeaf || globalThis.Pagebound;
 function datePrefix(d=new Date()){return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;}
-const pendingImport=new URLSearchParams(location.search).get('import');
+const params=new URLSearchParams(location.search);
+const pendingImport=params.get('import');
+const prefillURL=params.get('url');
+function setArticleURL(value){if(typeof value==='string'&&/^https?:\/\//.test(value.trim()))$('#article-url').value=value.trim();}
 let articles=[],current=null,removing=false,undo=[],selected=new Set(),busy=false;
 const BLOCKS='p,h1,h2,h3,h4,h5,h6,li,figure,img,blockquote,pre,table';
 const setStatus=text=>{$('#status').textContent=text;};
@@ -25,7 +28,7 @@ function renderList(){
   updateCollection();
 }
 function updateCollection(){$('#collection').disabled=!selected.size||busy;$('#collection').textContent=selected.size?`Export collection (${selected.size})`:'Export collection';}
-function openArticle(id){current=articles.find(a=>a.id===id)||null;undo=[];removing=false;$('#remove-mode').setAttribute('aria-pressed','false');document.body.classList.remove('removing');renderArticle();renderList();history.replaceState(null,'',current?`?id=${encodeURIComponent(id)}`:'app.html');}
+function openArticle(id,{syncURL=true}={}){current=articles.find(a=>a.id===id)||null;undo=[];removing=false;$('#remove-mode').setAttribute('aria-pressed','false');document.body.classList.remove('removing');if(syncURL&&current)setArticleURL(current.originalURL||current.url);renderArticle();renderList();history.replaceState(null,'',current?`?id=${encodeURIComponent(id)}`:'app.html');}
 function renderArticle(){
   $('#empty').hidden=!!current;$('#editor').hidden=!current;if(!current)return;
   $('#title').textContent=current.title;$('#byline').textContent=[current.author,current.published?new Date(current.published).toLocaleDateString():null].filter(Boolean).join(' · ');
@@ -68,7 +71,7 @@ async function importArticle(value,{granted=false,render=false}={}){
     const progress=text=>{$('#import-status').textContent=text;};progress('Fetching the complete page from its URL…');
     let article;
     try{article=render?await renderedArticle(url,api,progress):await fetchArticle(url);}catch(error){if(!render&&error.code==='NEEDS_RENDERING')article=await renderedArticle(url,api,progress);else throw error;}
-    await putArticle(article);await refresh();openArticle(article.id);$('#article-url').value='';
+    await putArticle(article);await refresh();openArticle(article.id);
     progress(`Loaded ${article.words.toLocaleString()} words from the article URL. ${article.extraction.status==='review_required'?'Review the completeness notes below.':'Ready to review and export.'}`);
   }catch(error){$('#import-status').textContent=`Article import failed: ${error.message}`;}finally{setBusy(false);}
 }
@@ -110,5 +113,5 @@ $('#embed').addEventListener('click',async()=>{
 $('#sample').addEventListener('click',async()=>{
   const article={id:crypto.randomUUID(),title:'The queue between saving and reading',author:'PageLeaf sample',site:'Sample article',url:'https://example.com/pageleaf-sample',lang:'en',dir:'ltr',savedAt:Date.now(),published:'',assets:{},warnings:[],html:`<p>Saving an article feels like a small act of optimism. There is something here worth understanding, and a future version of us will find a quiet moment to read it. The browser tab closes. The queue grows.</p><p>The problem is rarely a shortage of interesting writing. It is the distance between the moment of discovery and the place where we actually want to read. A work browser is built for switching tasks. A reading device gives a single piece of writing the room to hold our attention.</p><h2>A useful reading queue</h2><p>A small collection is often more inviting than a complete archive. Choose two essays, a tutorial, and something that surprises you. A table of contents turns those bookmarks into an evening of reading, with each article still attributed to its original author.</p><blockquote><p>A good reading workflow makes the next page easier to reach.</p></blockquote><p>The export should keep the structure that carries meaning: headings, lists, examples, captions, and links. Navigation menus and advertising belong to the website interface. They do not belong between paragraphs of an essay.</p><h2>Keep technical writing readable</h2><p>Code must remain text. Preserve whitespace and indentation, while allowing long lines to wrap visually on a narrow screen. Never insert new line breaks into the stored code just to imitate one particular device.</p><pre><code>public boolean shouldDeliver(ReadingBatch batch) {\n    return batch.isReady()\n        &amp;&amp; !batch.wasSubmitted();\n}</code></pre><p>For a simple wide table, a compact profile can display each row as a set of labeled values. This keeps the relationship between each header and its value clear. Merged cells require more care: preserve the original structure and flag it for review.</p><table><caption>A sample reading collection</caption><thead><tr><th>Article</th><th>Type</th><th>Minutes</th><th>Images</th><th>Code</th><th>Status</th></tr></thead><tbody><tr><td>Designing a queue</td><td>Essay</td><td>8</td><td>0</td><td>No</td><td>Ready</td></tr><tr><td>Reliable delivery</td><td>Tutorial</td><td>12</td><td>2</td><td>Yes</td><td>Review</td></tr></tbody></table><h2>Let the reader choose</h2><p>One person reads with large text. Another prefers generous margins. A reflowable document can support both without creating a separate file for every screen. Good formatting supplies a clear structure and leaves the comfortable details to the person holding the device.</p><p>Before exporting, scroll through the preview. If something does not belong, turn on removal mode and click the unwanted block. You can undo a removal while this article stays open. The original page remains available through its source link.</p><p>This is original sample text included to demonstrate PageLeaf. It is not an article captured from your browsing history, and it has not been sent anywhere.</p>`};article.words=engine.inspect(engine.cleanHTML(article.html,article.url)).words;await putArticle(article);await refresh();openArticle(article.id);setStatus('Sample added. Try a compact layout, remove a block, or export an EPUB.');
 });
-await refresh();const requested=new URLSearchParams(location.search).get('id');if(articles.length)openArticle(articles.some(a=>a.id===requested)?requested:articles[0].id);
-if(pendingImport){$('#article-url').value=pendingImport;await importArticle(pendingImport,{granted:true});}
+await refresh();const requested=params.get('id');if(prefillURL)setArticleURL(prefillURL);if(articles.length)openArticle(articles.some(a=>a.id===requested)?requested:articles[0].id,{syncURL:!prefillURL});
+if(pendingImport){setArticleURL(pendingImport);await importArticle(pendingImport,{granted:true});}

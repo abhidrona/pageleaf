@@ -39,4 +39,9 @@ document.querySelector('#capture').addEventListener('click',async(event)=>{
     window.close();
   } catch(error) {status.textContent=error.message;event.target.disabled=false;}
 });
-document.querySelector('#library').addEventListener('click',()=>{api.tabs.create({url:api.runtime.getURL('app.html')});window.close();});
+document.querySelector('#library').addEventListener('click',async()=>{
+  const tab=activeTab||(await api.tabs.query({active:true,currentWindow:true}))[0];
+  const target=/^https?:\/\//.test(tab?.url||'')?`app.html?url=${encodeURIComponent(tab.url)}`:'app.html';
+  await api.tabs.create({url:api.runtime.getURL(target)});
+  window.close();
+});

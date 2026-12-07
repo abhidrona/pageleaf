@@ -150,3 +150,48 @@ test('built Chromium and Firefox manifests wire popup, shortcut, and background 
     }
   }
 });
+
+test('popup forwards the active article URL when opening the reading queue', async () => {
+  const popupHtml = await readFile(path.join(root, 'extension/popup.html'), 'utf8');
+  const dom = new JSDOM(popupHtml, { url: 'chrome-extension://test-id/popup.html' });
+  const createdTabs = [];
+  let closed = false;
+  const prev = {
+    document: globalThis.document,
+    window: globalThis.window,
+    chrome: globalThis.chrome,
+    browser: globalThis.browser
+  };
+  try {
+    globalThis.document = dom.window.document;
+    globalThis.window = { close: () => { closed = true; } };
+    globalThis.browser = undefined;
+    globalThis.chrome = {
+      tabs: {
+        query: async () => [{ id: 7, url: 'https://www.allthingsdistributed.com/2026/12/tech-predictions.html' }],
+        create: async (opts) => { createdTabs.push(opts.url); }
+      },
+      runtime: {
+        getURL: (p) => `chrome-extension://test-id/${p}`
+      }
+    };
+
+    await import(`../src/popup.js?prefill-test=${Date.now()}`);
+    await new Promise((r) => setTimeout(r, 20));
+    dom.window.document.querySelector('#library').click();
+    await new Promise((r) => setTimeout(r, 20));
+
+    assert.equal(closed, true);
+    assert.equal(
+      createdTabs[0],
+      'chrome-extension://test-id/app.html?url=https%3A%2F%2Fwww.allthingsdistributed.com%2F2026%2F12%2Ftech-predictions.html'
+    );
+  } finally {
+    globalThis.document = prev.document;
+    globalThis.window = prev.window;
+    globalThis.chrome = prev.chrome;
+    globalThis.browser = prev.browser;
+    dom.window.close();
+  }
+});
+
