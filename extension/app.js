@@ -1,8 +1,9 @@
 import {imageAsset} from './media.js';
-import {allArticles,putArticle,deleteArticle} from './db.js';
+import {allArticles,putArticle,deleteArticle,getSetting,putSetting} from './db.js';
 import {articleURL,fetchArticle,renderedArticle} from './load.js';
 import {isPDFBytes,pdfToArticle} from './pdf.js';
 import {initDelivery} from './email-ui.js';
+import {sanitizePreferences,findDuplicateArticle,moveItem,serializeQueueBackup,parseQueueBackup} from './backup.js';
 const $=s=>document.querySelector(s), api=globalThis.browser || globalThis.chrome, engine=globalThis.PageLeaf || globalThis.Pagebound;
 function datePrefix(d=new Date()){return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;}
 const params=new URLSearchParams(location.search);
@@ -36,7 +37,21 @@ function setFullPage(enabled,{updateHistory=true}={}){
   }
   if(updateHistory)syncHistoryURL();
 }
-let articles=[],current=null,removing=false,undo=[],selected=new Set(),busy=false,afterImport=null;
+let articles=[],current=null,removing=false,undo=[],selected=new Set(),collectionOrder=[],busy=false,afterImport=null;
+function currentPreferences(){return sanitizePreferences({profile:$('#profile').value,font:$('#font').value,images:$('#images').checked,book:$('#book').checked});}
+function applyPreferences(prefs){
+  const p=sanitizePreferences(prefs);
+  $('#profile').value=p.profile;$('#reader-profile').value=p.profile;
+  $('#font').value=p.font;$('#reader-font').value=p.font;
+  $('#images').checked=p.images;$('#book').checked=p.book;
+}
+function savePreferences(){putSetting('reader-preferences',currentPreferences()).catch(()=>{});}
+function safeExportName(title,fallback='reading'){
+  return String(title||fallback).replace(/[\\/:*?"<>|\u0000-\u001f\u202a-\u202e\u2066-\u2069]/g,'-').replace(/^\.+/,'').slice(0,120).trim()||fallback;
+}
+function triggerDownload(blob,filename){
+  const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=filename;a.click();setTimeout(()=>URL.revokeObjectURL(url),60000);
+}
 const BLOCKS='p,h1,h2,h3,h4,h5,h6,li,figure,img,blockquote,pre,table';
 const setStatus=text=>{$('#status').textContent=text;};
 function showWarnings(messages){$('#warnings').hidden=!messages.length;$('#warnings').textContent=messages.join(' ');}
@@ -55,7 +70,12 @@ function renderList(){
   if(!list.children.length){const p=document.createElement('p');p.className='list-empty';p.textContent=q?'No matching articles.':'Your saved articles will appear here.';list.append(p);}
   updateCollection();
 }
-function updateCollection(){$('#collection').disabled=!selected.size||busy;$('#collection').textContent=selected.size?`Export collection (${selected.size})`:'Export collection';}
+function updateCollection(){
+  $('#collection').disabled=!selected.size||busy;
+  $('#collection').textContent=selected.size?`Export collection (${selected.size})`:'Export collection';
+  $('#delete-selected').disabled=!selected.size||busy;
+  $('#delete-selected').textContent=selected.size?`Delete selected (${selected.size})`:'Delete selected';
+}
 function openArticle(id,{syncURL=true}={}){current=articles.find(a=>a.id===id)||null;undo=[];removing=false;$('#remove-mode').setAttribute('aria-pressed','false');document.body.classList.remove('removing');if(!current&&fullPage)setFullPage(false,{updateHistory:false});if(syncURL&&current)setArticleURL(current.originalURL||current.url);renderArticle();renderList();syncHistoryURL();}
 function renderArticle(){
   $('#empty').hidden=!!current;$('#editor').hidden=!current;if(!current)return;
@@ -98,7 +118,7 @@ function renderArticle(){
 }
 async function persist(){current.words=engine.inspect(engine.cleanHTML(current.html,current.url)).words;await putArticle(current);await refresh();}
 $('#search').addEventListener('input',renderList);
-for(const id of ['#profile','#font','#images'])$(id).addEventListener('change',renderArticle);
+for(const id of ['#profile','#font','#images','#book'])$(id).addEventListener('change',()=>{savePreferences();if(id!=='#book')renderArticle();});
 $('#save-title').addEventListener('click',async()=>{const title=$('#title').textContent.trim().slice(0,300);if(!title)return;current.title=title;await persist();setStatus('Title saved.');});
 $('#remove-mode').addEventListener('click',()=>{removing=!removing;$('#remove-mode').setAttribute('aria-pressed',String(removing));document.body.classList.toggle('removing',removing);setStatus(removing?'Click a block in the preview to remove it.':'Removal mode is off.');});
 $('#body').addEventListener('click',async e=>{
@@ -108,7 +128,30 @@ $('#body').addEventListener('click',async e=>{
 });
 $('#undo').addEventListener('click',async()=>{if(!undo.length)return;current.html=undo.pop();await persist();renderArticle();setStatus('Removal undone.');});
 $('#delete').addEventListener('click',async()=>{if(!confirm(`Delete “${current.title}” from this browser?`))return;selected.delete(current.id);await deleteArticle(current.id);await refresh();openArticle(articles[0]?.id);});
-function setBusy(value){busy=value;for(const id of ['#book','#pdf-pick','#download','#reader-download','#full-page','#send-email','#embed','#sample','#delete','#save-title','#remove-mode','#profile','#reader-profile','#font','#reader-font','#images','#import-button','#render-again'])$(id).disabled=value;updateCollection();}
+function setBusy(value){busy=value;for(const id of ['#book','#pdf-pick','#download','#download-md','#reader-download','#reader-download-md','#full-page','#send-email','#embed','#sample','#backup-export','#backup-import','#delete','#save-title','#remove-mode','#profile','#reader-profile','#font','#reader-font','#images','#import-button','#render-again'])$(id).disabled=value;updateCollection();}
+function promptDuplicate(existing){
+  const dialog=$('#duplicate-dialog');
+  if(!dialog?.showModal)return Promise.resolve('copy');
+  dialog.returnValue='';
+  const savedDate=new Date(existing.savedAt||Date.now()).toLocaleDateString();
+  $('#duplicate-message').textContent=`“${existing.title}” is already in your queue (saved ${savedDate}). Replace the existing entry or save this as a separate copy?`;
+  return new Promise((resolve)=>{
+    dialog.addEventListener('close',()=>resolve(dialog.returnValue||'cancel'),{once:true});
+    dialog.showModal();
+  });
+}
+async function resolveDuplicateSave(article,{prompt=true}={}){
+  const existing=findDuplicateArticle(articles,article);
+  if(!existing)return {article,replaced:false};
+  if(!prompt)return {article,replaced:false};
+  const choice=await promptDuplicate(existing);
+  if(choice==='cancel')return {article:null,replaced:false,cancelled:true};
+  if(choice==='replace'){
+    article.id=existing.id;
+    return {article,replaced:true};
+  }
+  return {article,replaced:false};
+}
 async function importArticle(value,{granted=false,render=false}={}){
   if(busy)return;setBusy(true);
   try{
@@ -133,6 +176,9 @@ async function importArticle(value,{granted=false,render=false}={}){
         article=await renderedArticle(url,api,progress);
       }else throw error;
     }
+    const dup=await resolveDuplicateSave(article,{prompt:!afterImport?.download});
+    if(dup.cancelled){progress('Import cancelled; existing article kept in your queue.');afterImport=null;return null;}
+    article=dup.article;
     await putArticle(article);await refresh();openArticle(article.id);
     // Images the extension may already fetch (the article's own site) are saved now, so the book works offline straight away.
     let imageNote='';
@@ -169,8 +215,10 @@ async function importPDFFile(file){
     if(!isPDFBytes(bytes))throw new Error('That file is not a PDF.');
     const article=await pdfToArticle(bytes,`file:///${encodeURIComponent(file.name)}`,{onProgress:progress});
     article.extraction.fileSize=file.size;
-    await putArticle(article);await refresh();openArticle(article.id,{syncURL:false});
-    progress(`Loaded ${article.words.toLocaleString()} words from the PDF. Review the completeness notes below.`);
+    const dup=await resolveDuplicateSave(article,{prompt:true});
+    if(dup.cancelled){progress('Import cancelled; existing PDF kept in your queue.');return;}
+    await putArticle(dup.article);await refresh();openArticle(dup.article.id,{syncURL:false});
+    progress(`${dup.replaced?'Replaced existing entry with':'Loaded'} ${dup.article.words.toLocaleString()} words from the PDF. Review the completeness notes below.`);
   }catch(error){progress(`PDF import failed: ${error.message}`);}finally{setBusy(false);}
 }
 $('#pdf-pick').addEventListener('click',()=>$('#pdf-file').click());
@@ -183,21 +231,122 @@ async function download(items,title){
   setBusy(true);setStatus('Building your EPUB…');
   try{
     const result=await engine.makeEPUB(items,{title,profile:$('#profile').value,images:$('#images').checked,book:$('#book').checked});
-    const url=URL.createObjectURL(new Blob([result.bytes],{type:'application/epub+zip'}));const a=document.createElement('a');a.href=url;const safeTitle=result.title.replace(/[\\/:*?"<>|\u0000-\u001f\u202a-\u202e\u2066-\u2069]/g,'-').replace(/^\.+/, '').slice(0,120).trim()||'reading';a.download=items.length===1?`${datePrefix()} - ${safeTitle}.epub`:`${safeTitle}.epub`;a.click();setTimeout(()=>URL.revokeObjectURL(url),60000);
+    const safeTitle=safeExportName(result.title,'reading');
+    triggerDownload(new Blob([result.bytes],{type:'application/epub+zip'}),items.length===1?`${datePrefix()} - ${safeTitle}.epub`:`${safeTitle}.epub`);
     showWarnings([...new Set([...items.flatMap(a=>a.warnings || []),...result.warnings])]);setStatus(`EPUB exported (${(result.bytes.length/1024).toFixed(0)} KB). Upload it with Send to Kindle, or open it in an EPUB reader.`);
   }catch(error){setStatus(`Export failed: ${error.message}`);}finally{setBusy(false);}
 }
+async function downloadMarkdown(items,title){
+  setBusy(true);setStatus('Building Markdown…');
+  try{
+    const result=engine.makeMarkdown(items,{title,images:$('#images').checked});
+    const safeTitle=safeExportName(result.title,'reading');
+    const blob=new Blob([result.markdown],{type:'text/markdown;charset=utf-8'});
+    triggerDownload(blob,items.length===1?`${datePrefix()} - ${safeTitle}.md`:`${safeTitle}.md`);
+    setStatus(`Markdown exported (${(blob.size/1024).toFixed(1)} KB). Ready for Obsidian, Notion, or any editor.`);
+  }catch(error){setStatus(`Markdown export failed: ${error.message}`);}finally{setBusy(false);}
+}
+function renderCollectionOrder(){
+  const list=$('#collection-order');list.replaceChildren();
+  let draggedIndex=-1;
+  collectionOrder.forEach((id,index)=>{
+    const item=articles.find(a=>a.id===id);
+    if(!item)return;
+    const li=document.createElement('li');
+    li.draggable=true;
+    li.dataset.index=String(index);
+    const num=document.createElement('span');num.className='chapter-num';num.textContent=`${index+1}.`;
+    const label=document.createElement('span');label.className='chapter-label-text';label.textContent=item.title;label.title=item.title;
+    const moves=document.createElement('span');moves.className='chapter-moves';
+    const up=document.createElement('button');up.type='button';up.textContent='↑';up.setAttribute('aria-label',`Move ${item.title} up`);up.disabled=index===0;
+    up.addEventListener('click',()=>{collectionOrder=moveItem(collectionOrder,index,index-1);renderCollectionOrder();});
+    const down=document.createElement('button');down.type='button';down.textContent='↓';down.setAttribute('aria-label',`Move ${item.title} down`);down.disabled=index===collectionOrder.length-1;
+    down.addEventListener('click',()=>{collectionOrder=moveItem(collectionOrder,index,index+1);renderCollectionOrder();});
+    moves.append(up,down);
+    li.append(num,label,moves);
+    li.addEventListener('dragstart',()=>{draggedIndex=index;li.classList.add('dragging');});
+    li.addEventListener('dragend',()=>{draggedIndex=-1;li.classList.remove('dragging');});
+    li.addEventListener('dragover',(e)=>{e.preventDefault();});
+    li.addEventListener('drop',(e)=>{
+      e.preventDefault();
+      if(draggedIndex<0||draggedIndex===index)return;
+      collectionOrder=moveItem(collectionOrder,draggedIndex,index);
+      renderCollectionOrder();
+    });
+    list.append(li);
+  });
+}
 $('#download').addEventListener('click',()=>download([current]));
+$('#download-md').addEventListener('click',()=>downloadMarkdown([current]));
 $('#reader-download').addEventListener('click',()=>download([current]));
+$('#reader-download-md').addEventListener('click',()=>downloadMarkdown([current]));
 $('#full-page').addEventListener('click',()=>setFullPage(true));
 $('#exit-full-page').addEventListener('click',()=>setFullPage(false));
-$('#reader-profile').addEventListener('change',()=>{$('#profile').value=$('#reader-profile').value;renderArticle();});
-$('#reader-font').addEventListener('change',()=>{$('#font').value=$('#reader-font').value;renderArticle();});
+$('#reader-profile').addEventListener('change',()=>{$('#profile').value=$('#reader-profile').value;savePreferences();renderArticle();});
+$('#reader-font').addEventListener('change',()=>{$('#font').value=$('#reader-font').value;savePreferences();renderArticle();});
 document.addEventListener('keydown',(event)=>{if(event.key==='Escape'&&fullPage&&!document.querySelector('dialog[open]'))setFullPage(false);});
 const emailDelivery=await initDelivery({engine,setBusy,setStatus,showWarnings,getOptions:()=>({profile:$('#profile').value,images:$('#images').checked,book:$('#book').checked})});
 $('#send-email').addEventListener('click',()=>{if(!busy&&current)emailDelivery.send([current]);});
-$('#collection').addEventListener('click',()=>$('#collection-dialog').showModal());
-$('#collection-dialog').addEventListener('close',()=>{const action=$('#collection-dialog').returnValue;if(['export','email'].includes(action)){const items=articles.filter(a=>selected.has(a.id)).sort((a,b)=>a.savedAt-b.savedAt),title=$('#collection-title').value.trim()||'My reading collection';if(action==='email')emailDelivery.send(items,title);else download(items,title);}});
+$('#collection').addEventListener('click',()=>{
+  collectionOrder=articles.filter(a=>selected.has(a.id)).sort((a,b)=>a.savedAt-b.savedAt).map(a=>a.id);
+  renderCollectionOrder();
+  const dialog=$('#collection-dialog');
+  dialog.returnValue='';
+  dialog.showModal();
+});
+$('#collection-dialog').addEventListener('close',()=>{
+  const action=$('#collection-dialog').returnValue;
+  if(['export','email','markdown'].includes(action)){
+    const items=collectionOrder.map(id=>articles.find(a=>a.id===id)).filter(Boolean);
+    if(!items.length)return;
+    const title=$('#collection-title').value.trim()||'My reading collection';
+    if(action==='email')emailDelivery.send(items,title);
+    else if(action==='markdown')downloadMarkdown(items,title);
+    else download(items,title);
+  }
+});
+$('#delete-selected').addEventListener('click',async()=>{
+  if(!selected.size||busy)return;
+  const count=selected.size;
+  if(!confirm(`Delete ${count} selected article${count===1?'':'s'} from this browser?`))return;
+  setBusy(true);
+  try{
+    const ids=[...selected];
+    for(const id of ids)await deleteArticle(id);
+    selected.clear();
+    await refresh();
+    openArticle(articles.some(a=>a.id===current?.id)?current.id:articles[0]?.id);
+    setStatus(`Deleted ${count} article${count===1?'':'s'}.`);
+  }finally{setBusy(false);}
+});
+$('#backup-export').addEventListener('click',()=>{
+  if(busy)return;
+  const json=serializeQueueBackup(articles,currentPreferences());
+  const blob=new Blob([json],{type:'application/json;charset=utf-8'});
+  triggerDownload(blob,`PageLeaf-backup-${datePrefix()}.json`);
+  setStatus(`Backup exported (${articles.length} article${articles.length===1?'':'s'}, ${(blob.size/1024).toFixed(0)} KB). Email credentials are never included.`);
+});
+$('#backup-import').addEventListener('click',()=>$('#backup-file').click());
+$('#backup-file').addEventListener('change',async(event)=>{
+  const [file]=event.target.files;event.target.value='';
+  if(!file||busy)return;
+  setBusy(true);
+  try{
+    const text=await file.text();
+    const {articles:imported,skipped,preferences}=parseQueueBackup(text);
+    const existingIds=new Set(articles.map(a=>a.id));
+    let added=0,updated=0;
+    for(const item of imported){
+      if(existingIds.has(item.id))updated+=1;else added+=1;
+      await putArticle(item);
+    }
+    if(preferences){applyPreferences(preferences);await putSetting('reader-preferences',preferences);}
+    await refresh();
+    if(!current&&articles.length)openArticle(articles[0].id);
+    else if(current)renderArticle();
+    setStatus(`Backup restored: ${added} added, ${updated} updated${skipped?`, ${skipped} invalid skipped`:''}.`);
+  }catch(error){setStatus(`Backup restore failed: ${error.message}`);}finally{setBusy(false);}
+});
 /* Saves an article's remote images for offline use. `ask:true` (the button) may prompt for access to the image hosts; `ask:false`
    (import) only uses access already granted, so a first import never interrupts the user with a prompt. */
 async function embedImages(target,{ask,progress}){
@@ -244,6 +393,8 @@ $('#embed').addEventListener('click',async()=>{
 $('#sample').addEventListener('click',async()=>{
   const article={id:crypto.randomUUID(),title:'The queue between saving and reading',author:'PageLeaf sample',site:'Sample article',url:'https://example.com/pageleaf-sample',lang:'en',dir:'ltr',savedAt:Date.now(),published:'',assets:{},warnings:[],html:`<p>Saving an article feels like a small act of optimism. There is something here worth understanding, and a future version of us will find a quiet moment to read it. The browser tab closes. The queue grows.</p><p>The problem is rarely a shortage of interesting writing. It is the distance between the moment of discovery and the place where we actually want to read. A work browser is built for switching tasks. A reading device gives a single piece of writing the room to hold our attention.</p><h2>A useful reading queue</h2><p>A small collection is often more inviting than a complete archive. Choose two essays, a tutorial, and something that surprises you. A table of contents turns those bookmarks into an evening of reading, with each article still attributed to its original author.</p><blockquote><p>A good reading workflow makes the next page easier to reach.</p></blockquote><p>The export should keep the structure that carries meaning: headings, lists, examples, captions, and links. Navigation menus and advertising belong to the website interface. They do not belong between paragraphs of an essay.</p><h2>Keep technical writing readable</h2><p>Code must remain text. Preserve whitespace and indentation, while allowing long lines to wrap visually on a narrow screen. Never insert new line breaks into the stored code just to imitate one particular device.</p><pre><code>public boolean shouldDeliver(ReadingBatch batch) {\n    return batch.isReady()\n        &amp;&amp; !batch.wasSubmitted();\n}</code></pre><p>For a simple wide table, a compact profile can display each row as a set of labeled values. This keeps the relationship between each header and its value clear. Merged cells require more care: preserve the original structure and flag it for review.</p><table><caption>A sample reading collection</caption><thead><tr><th>Article</th><th>Type</th><th>Minutes</th><th>Images</th><th>Code</th><th>Status</th></tr></thead><tbody><tr><td>Designing a queue</td><td>Essay</td><td>8</td><td>0</td><td>No</td><td>Ready</td></tr><tr><td>Reliable delivery</td><td>Tutorial</td><td>12</td><td>2</td><td>Yes</td><td>Review</td></tr></tbody></table><h2>Let the reader choose</h2><p>One person reads with large text. Another prefers generous margins. A reflowable document can support both without creating a separate file for every screen. Good formatting supplies a clear structure and leaves the comfortable details to the person holding the device.</p><p>Before exporting, scroll through the preview. If something does not belong, turn on removal mode and click the unwanted block. You can undo a removal while this article stays open. The original page remains available through its source link.</p><p>This is original sample text included to demonstrate PageLeaf. It is not an article captured from your browsing history, and it has not been sent anywhere.</p>`};article.words=engine.inspect(engine.cleanHTML(article.html,article.url)).words;await putArticle(article);await refresh();openArticle(article.id);setStatus('Sample added. Try a compact layout, remove a block, or export an EPUB.');
 });
+const savedPrefs=await getSetting('reader-preferences').catch(()=>null);
+if(savedPrefs)applyPreferences(savedPrefs);
 await refresh();const requested=params.get('id');if(prefillURL)setArticleURL(prefillURL);if(articles.length)openArticle(articles.some(a=>a.id===requested)?requested:articles[0].id,{syncURL:!prefillURL});
 if(initialFullPage&&current)setFullPage(true,{updateHistory:false});
 if(pendingImport){

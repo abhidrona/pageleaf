@@ -220,6 +220,284 @@ nav#toc.long ol ol { display: none; }
       if (m && m[2].trim().split(/\s+/).length >= 3) { const span = document.createElement('span'); span.className = 'lead'; span.textContent = m[1]; opening.firstChild.nodeValue = m[2]; opening.insertBefore(span, opening.firstChild); }
     }
   }
+  function wrapCoverLines(ctx, text, maxWidth, maxLines) {
+    const words = String(text || '').trim().split(/\s+/).filter(Boolean);
+    if (!words.length) return ['Untitled'];
+    const lines = [];
+    let current = '';
+    for (const word of words) {
+      const candidate = current ? `${current} ${word}` : word;
+      if (ctx.measureText(candidate).width <= maxWidth) {
+        current = candidate;
+      } else if (!current) {
+        lines.push(word);
+      } else {
+        lines.push(current);
+        current = word;
+      }
+      if (lines.length === maxLines) break;
+    }
+    if (current && lines.length < maxLines) lines.push(current);
+    if (lines.length === maxLines && words.join(' ').length > lines.join(' ').length) {
+      let last = lines[maxLines - 1];
+      while (last.length > 3 && ctx.measureText(`${last}…`).width > maxWidth) last = last.slice(0, -1).trimEnd();
+      lines[maxLines - 1] = `${last}…`;
+    }
+    return lines;
+  }
+  function makeCoverPNG({ title = 'Untitled', author = '', site = '', subtitle = '' } = {}) {
+    try {
+      if (typeof document === 'undefined' || !document.createElement) return null;
+      const canvas = document.createElement('canvas');
+      if (/jsdom/i.test(document.defaultView?.navigator?.userAgent || '') && canvas instanceof (document.defaultView?.HTMLCanvasElement || Function)) return null;
+      canvas.width = 1200;
+      canvas.height = 1600;
+      const ctx = canvas.getContext?.('2d');
+      if (!ctx) return null;
+      // Warm PageLeaf paper background with crisp editorial frame and #185b4d accent.
+      ctx.fillStyle = '#f4f7f5';
+      ctx.fillRect(0, 0, 1200, 1600);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(64, 64, 1072, 1472);
+      ctx.strokeStyle = '#dce3e0';
+      ctx.lineWidth = 4;
+      ctx.strokeRect(64, 64, 1072, 1472);
+      ctx.fillStyle = '#185b4d';
+      ctx.fillRect(64, 64, 1072, 24);
+      // Brandmark monogram
+      ctx.fillStyle = '#185b4d';
+      ctx.fillRect(140, 160, 72, 72);
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '400 48px Georgia, serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('P', 176, 198);
+      // Kicker / site
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'alphabetic';
+      ctx.fillStyle = '#185b4d';
+      ctx.font = '700 26px system-ui, -apple-system, sans-serif';
+      const kicker = String(site || 'PAGELEAF').toUpperCase().slice(0, 48);
+      ctx.fillText(kicker, 236, 206);
+      // Title (adaptive serif sizing)
+      const cleanTitle = cleanText(title).trim() || 'Untitled';
+      const titleSize = cleanTitle.length > 75 ? 62 : cleanTitle.length > 42 ? 74 : 88;
+      ctx.fillStyle = '#182323';
+      ctx.font = `400 ${titleSize}px Georgia, "Times New Roman", serif`;
+      const lines = wrapCoverLines(ctx, cleanTitle, 920, 6);
+      let y = 390;
+      const lineHeight = Math.round(titleSize * 1.24);
+      for (const line of lines) {
+        ctx.fillText(line, 140, y);
+        y += lineHeight;
+      }
+      // Accent divider
+      y = Math.max(y + 36, 760);
+      ctx.fillStyle = '#185b4d';
+      ctx.fillRect(140, y, 120, 6);
+      y += 72;
+      if (author) {
+        ctx.fillStyle = '#182323';
+        ctx.font = '400 38px Georgia, "Times New Roman", serif';
+        for (const line of wrapCoverLines(ctx, cleanText(author), 920, 2)) {
+          ctx.fillText(line, 140, y);
+          y += 50;
+        }
+      }
+      if (subtitle) {
+        ctx.fillStyle = '#677473';
+        ctx.font = 'italic 30px Georgia, "Times New Roman", serif';
+        ctx.fillText(cleanText(subtitle).slice(0, 80), 140, y + 18);
+      }
+      // Footer colophon
+      ctx.fillStyle = '#677473';
+      ctx.font = '600 22px system-ui, -apple-system, sans-serif';
+      ctx.fillText('PAGELEAF', 140, 1458);
+      const dataUrl = canvas.toDataURL('image/png');
+      const base64 = dataUrl?.split(',')[1];
+      return base64 ? { type: 'image/png', base64 } : null;
+    } catch {
+      return null;
+    }
+  }
+  function mdInline(node, opts) {
+    if (node.nodeType === 3) return cleanText(node.nodeValue || '').replace(/\s+/g, ' ');
+    if (node.nodeType !== 1) return '';
+    const tag = node.localName;
+    if (tag === 'br') return '  \n';
+    if (tag === 'img') {
+      if (opts.images === false) return '';
+      const src = node.getAttribute('src') || '';
+      if (!src) return '';
+      const alt = cleanText(node.getAttribute('alt') || '').replace(/[\[\]\r\n]/g, ' ').trim();
+      return `![${alt}](${src})`;
+    }
+    if (tag === 'code' || tag === 'kbd' || tag === 'samp') {
+      const raw = cleanText(node.textContent || '');
+      const ticks = raw.includes('`') ? '``' : '`';
+      const padded = /^`|`$/.test(raw) ? ` ${raw} ` : raw;
+      return `${ticks}${padded}${ticks}`;
+    }
+    const inner = [...node.childNodes].map(n => mdInline(n, opts)).join('');
+    if (tag === 'strong' || tag === 'b') {
+      const t = inner.trim();
+      return t ? inner.replace(t, `**${t}**`) : inner;
+    }
+    if (tag === 'em' || tag === 'i' || tag === 'cite') {
+      const t = inner.trim();
+      return t ? inner.replace(t, `*${t}*`) : inner;
+    }
+    if (tag === 'del' || tag === 's') {
+      const t = inner.trim();
+      return t ? inner.replace(t, `~~${t}~~`) : inner;
+    }
+    if (tag === 'a') {
+      const href = node.getAttribute('href') || '';
+      const label = inner.trim();
+      if (!href || !label) return inner;
+      return `[${label}](${href})`;
+    }
+    return inner;
+  }
+  function mdBlock(node, opts, indent = '') {
+    if (node.nodeType === 3) {
+      const text = cleanText(node.nodeValue || '').replace(/\s+/g, ' ').trim();
+      return text ? `${indent}${text}\n\n` : '';
+    }
+    if (node.nodeType !== 1) return '';
+    const tag = node.localName;
+    if (/^h[1-6]$/.test(tag)) {
+      const level = Math.min(6, Number(tag[1]) + (opts.headingOffset || 0));
+      const text = [...node.childNodes].map(n => mdInline(n, opts)).join('').replace(/\s+/g, ' ').trim();
+      return text ? `${'#'.repeat(level)} ${text}\n\n` : '';
+    }
+    if (tag === 'hr') return '---\n\n';
+    if (tag === 'pre') {
+      const code = cleanText(node.textContent || '').replace(/\n$/, '');
+      const fence = code.includes('```') ? '~~~~' : '```';
+      return `${fence}\n${code}\n${fence}\n\n`;
+    }
+    if (tag === 'blockquote') {
+      const inner = [...node.childNodes].map(n => mdBlock(n, opts)).join('').trim();
+      if (!inner) return '';
+      return inner.split('\n').map(line => (line ? `> ${line}` : '>')).join('\n') + '\n\n';
+    }
+    if (tag === 'ul' || tag === 'ol') {
+      const ordered = tag === 'ol';
+      let index = Number(node.getAttribute('start')) || 1;
+      const items = [...node.children].filter(c => c.localName === 'li').map(li => {
+        const marker = ordered ? `${index++}. ` : '- ';
+        const parts = [];
+        let inlineBuf = '';
+        const flushInline = () => {
+          const t = inlineBuf.replace(/\s+/g, ' ').trim();
+          if (t) parts.push(t);
+          inlineBuf = '';
+        };
+        for (const child of [...li.childNodes]) {
+          if (child.nodeType === 1 && (child.localName === 'ul' || child.localName === 'ol')) {
+            flushInline();
+            parts.push(mdBlock(child, opts, indent + '  ').trimEnd());
+          } else if (child.nodeType === 1 && /^(p|div|blockquote|pre|table|figure)$/.test(child.localName)) {
+            flushInline();
+            const b = mdBlock(child, opts).trim();
+            if (b) parts.push(b);
+          } else {
+            inlineBuf += mdInline(child, opts);
+          }
+        }
+        flushInline();
+        if (!parts.length) return '';
+        const [first, ...rest] = parts;
+        const sub = rest.map(p => p.split('\n').map(l => (l.startsWith(indent + '  ') ? l : `${indent}  ${l}`)).join('\n')).join('\n');
+        return `${indent}${marker}${first}${sub ? '\n' + sub : ''}`;
+      }).filter(Boolean);
+      return items.length ? items.join('\n') + '\n\n' : '';
+    }
+    if (tag === 'dl') {
+      const lines = [];
+      for (const child of [...node.children]) {
+        const text = [...child.childNodes].map(n => mdInline(n, opts)).join('').replace(/\s+/g, ' ').trim();
+        if (!text) continue;
+        if (child.localName === 'dt') lines.push(`**${text}**`);
+        else if (child.localName === 'dd') lines.push(`: ${text}\n`);
+      }
+      return lines.length ? lines.join('\n') + '\n\n' : '';
+    }
+    if (tag === 'table') {
+      const rows = [...node.rows].map(r => [...r.cells].map(c => [...c.childNodes].map(n => mdInline(n, opts)).join('').replace(/\s+/g, ' ').replace(/\|/g, '\\|').trim()));
+      if (!rows.length) return '';
+      const cols = Math.max(...rows.map(r => r.length), 1);
+      const pad = r => Array.from({ length: cols }, (_, i) => r[i] || '');
+      const header = pad(rows[0]);
+      const sep = Array.from({ length: cols }, () => '---');
+      const bodyRows = rows.slice(1).map(pad);
+      const caption = node.querySelector('caption')?.textContent?.trim();
+      const capLine = caption ? `*${cleanText(caption)}*\n\n` : '';
+      return `${capLine}| ${header.join(' | ')} |\n| ${sep.join(' | ')} |\n${bodyRows.map(r => `| ${r.join(' | ')} |`).join('\n')}\n\n`;
+    }
+    if (tag === 'figure') {
+      const parts = [];
+      for (const child of [...node.childNodes]) {
+        if (child.nodeType === 1 && child.localName === 'figcaption') {
+          const cap = [...child.childNodes].map(n => mdInline(n, opts)).join('').replace(/\s+/g, ' ').trim();
+          if (cap) parts.push(`*${cap}*`);
+        } else {
+          const content = child.nodeType === 1 && child.localName === 'img' ? mdInline(child, opts).trim() : mdBlock(child, opts).trim();
+          if (content) parts.push(content);
+        }
+      }
+      return parts.length ? parts.join('\n\n') + '\n\n' : '';
+    }
+    if (tag === 'p') {
+      const text = [...node.childNodes].map(n => mdInline(n, opts)).join('').replace(/[ \t]+\n/g, '\n').replace(/\n[ \t]+/g, '\n').trim();
+      return text ? `${indent}${text}\n\n` : '';
+    }
+    if (tag === 'div' || tag === 'section' || tag === 'article' || tag === 'aside') {
+      return [...node.childNodes].map(n => mdBlock(n, opts, indent)).join('');
+    }
+    const fallback = mdInline(node, opts).trim();
+    return fallback ? `${indent}${fallback}\n\n` : '';
+  }
+  const yamlScalar = value => JSON.stringify(cleanText(value || '').replace(/\r?\n/g, ' ').trim());
+  function makeMarkdown(articles, options = {}) {
+    if (!articles.length) throw new Error('Choose at least one saved article.');
+    const title = options.title || (articles.length === 1 ? articles[0].title : 'My reading collection');
+    const savedISO = new Date(Math.max(...articles.map(a => a.savedAt || Date.now()))).toISOString().slice(0, 10);
+    const frontmatter = ['---', `title: ${yamlScalar(title)}`];
+    if (articles.length === 1) {
+      const a = articles[0];
+      if (a.author) frontmatter.push(`author: ${yamlScalar(a.author)}`);
+      if (a.site) frontmatter.push(`site: ${yamlScalar(a.site)}`);
+      if (/^https?:/.test(a.url || '')) frontmatter.push(`source: ${yamlScalar(a.url)}`);
+      const pub = prettyDate(a.published);
+      if (pub) frontmatter.push(`published: ${yamlScalar(pub)}`);
+    } else {
+      frontmatter.push(`articles: ${articles.length}`);
+    }
+    frontmatter.push(`saved: ${yamlScalar(savedISO)}`, '---', '');
+    const parts = [frontmatter.join('\n'), `# ${cleanText(title).trim()}\n`];
+    if (articles.length > 1) {
+      parts.push('## Contents\n');
+      parts.push(articles.map((a, i) => `${i + 1}. ${cleanText(a.title).trim()}`).join('\n') + '\n');
+    }
+    articles.forEach((article, i) => {
+      const box = cleanHTML(article.html, article.url);
+      const first = box.querySelector('h1');
+      if (first?.textContent.trim() === article.title.trim()) first.remove();
+      const lead = box.firstElementChild;
+      if (lead && !article.extraction?.chapters && sameTitle(lead.textContent, article.title) && (/^H[1-3]$/.test(lead.tagName) || (lead.querySelector('h1,h2,h3') && lead.textContent.trim().length <= article.title.length * 1.3 + 10))) lead.remove();
+      if (articles.length > 1) {
+        parts.push(`\n---\n\n## ${cleanText(article.title).trim()}\n`);
+      }
+      const metaBits = [article.author, prettyDate(article.published), /^https?:/.test(article.url || '') ? `[${article.site || new URL(article.url).hostname}](${article.url})` : (article.site || '')].filter(Boolean);
+      if (metaBits.length) parts.push(`*${metaBits.join(' · ')}*\n`);
+      const bodyMd = [...box.childNodes].map(n => mdBlock(n, { images: options.images !== false, headingOffset: articles.length > 1 ? 1 : 0 })).join('').replace(/\n{3,}/g, '\n\n').trim();
+      if (bodyMd) parts.push(bodyMd + '\n');
+    });
+    const markdown = parts.join('\n').replace(/\n{3,}/g, '\n\n').trim() + '\n';
+    return { markdown, title };
+  }
   async function makeEPUB(articles, options={}) {
     if (!articles.length) throw new Error('Choose at least one saved article.');
     const zip = new root.JSZip();
@@ -312,18 +590,34 @@ nav#toc.long ol ol { display: none; }
         }
       }
     }
+    const one = articles.length === 1 ? articles[0] : null;
+    let subtitle;
+    if (one?.__sections) {
+      const sectionTitles = one.__sections;
+      const noun = (() => { const last = sectionTitles.map(t => t.split(/\s+/).at(-1).toLowerCase().replace(/[^a-z]/g,'')); return last.every(w => w === last[0]) && /^(letter|report)$/.test(last[0]) ? `${last[0]}s` : 'chapters'; })();
+      const range = looksLikeYearRange(sectionTitles);
+      subtitle = `${sectionTitles.length} ${noun}${range && range[0] !== range[1] ? ` · ${range[0]}–${range[1]}` : ''}`;
+    } else if (one) subtitle = `${Math.max(1, Math.ceil((one.words || 0) / 220))} min read`;
+    else subtitle = `${articles.length} pieces`;
+    const authorLine = one?.author || '';
+    const kicker = one ? (one.site || '') : 'A reading collection';
+    let coverMeta = '', coverItem = '';
+    let coverAsset = null;
+    if (options.cover !== false) {
+      if (options.cover && ['image/png','image/jpeg'].includes(options.cover.type) && typeof options.cover.base64 === 'string' && options.cover.base64.length) {
+        coverAsset = options.cover;
+      } else if (options.images !== false) {
+        coverAsset = makeCoverPNG({ title, author: authorLine, site: kicker, subtitle });
+      }
+    }
+    if (coverAsset) {
+      const coverExt = coverAsset.type === 'image/jpeg' ? 'jpg' : 'png';
+      const coverPath = `images/cover.${coverExt}`;
+      zip.file(`OEBPS/${coverPath}`, coverAsset.base64, { base64: true });
+      coverMeta = '<meta name="cover" content="cover-image"/>';
+      coverItem = `<item id="cover-image" href="${coverPath}" media-type="${coverAsset.type}" properties="cover-image"/>`;
+    }
     if (book) {
-      const one = articles.length === 1 ? articles[0] : null;
-      const sectionTitles = one?.__sections;
-      let subtitle;
-      if (sectionTitles) {
-        const noun = (() => { const last = sectionTitles.map(t => t.split(/\s+/).at(-1).toLowerCase().replace(/[^a-z]/g,'')); return last.every(w => w === last[0]) && /^(letter|report)$/.test(last[0]) ? `${last[0]}s` : 'chapters'; })();
-        const range = looksLikeYearRange(sectionTitles);
-        subtitle = `${sectionTitles.length} ${noun}${range && range[0] !== range[1] ? ` · ${range[0]}–${range[1]}` : ''}`;
-      } else if (one) subtitle = `${Math.max(1, Math.ceil((one.words || 0) / 220))} min read`;
-      else subtitle = `${articles.length} pieces`;
-      const authorLine = one?.author || '';
-      const kicker = one ? (one.site || '') : 'A reading collection';
       const src = one ? (/^https?:/.test(one.url) ? `<p class="meta">${xml(one.site || new URL(one.url).hostname)}</p>` : '') : '';
       zip.file('OEBPS/title.xhtml', xhtml(title, lang, `<section epub:type="titlepage" class="titlepage"><p class="kicker">${xml(kicker)}</p><h1 class="book-title">${xml(title)}</h1><p class="ornament">* * *</p>${authorLine ? `<p class="author">${xml(authorLine)}</p>` : ''}<p class="subtitle">${xml(subtitle)}</p>${src}<p class="meta colophon">Prepared with PageLeaf · ${xml(new Date(Math.max(...articles.map(a => a.savedAt || Date.now()))).toISOString().slice(0,10))}</p></section>`));
       front.push({id:'titlepage', file:'title.xhtml'});
@@ -332,10 +626,10 @@ nav#toc.long ol ol { display: none; }
     const landmarks = book ? `<nav epub:type="landmarks" hidden=""><ol><li><a epub:type="titlepage" href="title.xhtml">Title page</a></li><li><a epub:type="toc" href="nav.xhtml#toc">Contents</a></li><li><a epub:type="bodymatter" href="${chapters[0].file}">Start of book</a></li></ol></nav>` : '';
     zip.file('OEBPS/nav.xhtml',xhtml(title,lang,`<nav epub:type="toc" id="toc"${book && chapters.length >= 4 ? ' class="long"' : ''}><h1>Contents</h1><ol>${navItems}</ol></nav>${landmarks}`));
     zip.file('OEBPS/toc.ncx',`<?xml version="1.0" encoding="utf-8"?><ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1"><head><meta name="dtb:uid" content="${xml(uid)}"/></head><docTitle><text>${xml(title)}</text></docTitle><navMap>${chapters.map((c,i)=>`<navPoint id="nav-${i+1}" playOrder="${i+1}"><navLabel><text>${xml(c.title)}</text></navLabel><content src="${c.file}"/></navPoint>`).join('')}</navMap></ncx>`);
-    zip.file('OEBPS/content.opf',`<?xml version="1.0" encoding="utf-8"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="book-id"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="book-id">${xml(uid)}</dc:identifier><dc:title>${xml(title)}</dc:title><dc:language>${xml(lang)}</dc:language><dc:creator>${xml(articles.length===1?(articles[0].author||'Unknown author'):'Various authors')}</dc:creator><meta property="dcterms:modified">${modified}</meta><meta property="rendition:layout">reflowable</meta></metadata><manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/><item id="css" href="style.css" media-type="text/css"/>${front.map(c=>`<item id="${c.id}" href="${c.file}" media-type="application/xhtml+xml"/>`).join('')}${chapters.map(c=>`<item id="${c.id}" href="${c.file}" media-type="application/xhtml+xml"/>`).join('')}${assets.map(a=>`<item id="${a.id}" href="${a.path}" media-type="${a.type}"/>`).join('')}</manifest><spine toc="ncx">${front.map(c=>`<itemref idref="${c.id}"/>`).join('')}${book?'<itemref idref="nav"/>':''}${chapters.map(c=>`<itemref idref="${c.id}"/>`).join('')}</spine></package>`);
+    zip.file('OEBPS/content.opf',`<?xml version="1.0" encoding="utf-8"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="book-id"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="book-id">${xml(uid)}</dc:identifier><dc:title>${xml(title)}</dc:title><dc:language>${xml(lang)}</dc:language><dc:creator>${xml(articles.length===1?(articles[0].author||'Unknown author'):'Various authors')}</dc:creator><meta property="dcterms:modified">${modified}</meta><meta property="rendition:layout">reflowable</meta>${coverMeta}</metadata><manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/><item id="css" href="style.css" media-type="text/css"/>${coverItem}${front.map(c=>`<item id="${c.id}" href="${c.file}" media-type="application/xhtml+xml"/>`).join('')}${chapters.map(c=>`<item id="${c.id}" href="${c.file}" media-type="application/xhtml+xml"/>`).join('')}${assets.map(a=>`<item id="${a.id}" href="${a.path}" media-type="${a.type}"/>`).join('')}</manifest><spine toc="ncx">${front.map(c=>`<itemref idref="${c.id}"/>`).join('')}${book?'<itemref idref="nav"/>':''}${chapters.map(c=>`<itemref idref="${c.id}"/>`).join('')}</spine></package>`);
     const bytes=await zip.generateAsync({type:'uint8array',compression:'DEFLATE',compressionOptions:{level:6}});
     return {bytes,title,warnings:[...warningSet]};
   }
-  root.Pagebound={prettyDate,emphasizeDOM,cleanHTML,normalizeFlow,inspect,makeEPUB,stackWideTables,safeURL,xml,CSS,language};
+  root.Pagebound={prettyDate,emphasizeDOM,cleanHTML,normalizeFlow,inspect,makeEPUB,makeMarkdown,makeCoverPNG,stackWideTables,safeURL,xml,CSS,language};
   root.PageLeaf=root.Pagebound;
 })(globalThis);

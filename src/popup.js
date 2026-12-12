@@ -25,7 +25,7 @@ if(api?.commands?.getAll){
       status.textContent=`Shortcut: ${cmd.shortcut} for instant download.`;
     }else{
       status.textContent='Shortcut unassigned — set Cmd/Ctrl+Shift+K in Extensions → Shortcuts.';
-      if(shortcutSetup&&!globalThis.browser)shortcutSetup.hidden=false;
+      if(shortcutSetup&&!/Firefox\//i.test(navigator?.userAgent||''))shortcutSetup.hidden=false;
     }
   }).catch(()=>{});
 }

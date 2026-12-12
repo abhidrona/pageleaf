@@ -5,6 +5,7 @@
   "description": "Turn articles into clean, offline, reflowable EPUBs with 1-click download, reading queue, and optional Kindle email delivery.",
   "permissions": [
     "activeTab",
+    "contextMenus",
     "scripting",
     "unlimitedStorage"
   ],

@@ -55,6 +55,70 @@ async function runQuickDownload(tab) {
   }
 }
 
+const MENU_SAVE_LINK = 'pageleaf-save-link';
+const MENU_READ_LINK = 'pageleaf-read-link';
+
+function safeLinkURL(raw) {
+  try {
+    const u = new URL(String(raw || '').trim());
+    if (!['https:', 'http:'].includes(u.protocol) || u.username || u.password) return null;
+    u.hash = '';
+    return u.href;
+  } catch {
+    return null;
+  }
+}
+
+function registerContextMenus() {
+  if (!api?.contextMenus?.create) return;
+  const createItems = () => {
+    try {
+      api.contextMenus.create({
+        id: MENU_SAVE_LINK,
+        title: 'Save link to PageLeaf',
+        contexts: ['link']
+      });
+      api.contextMenus.create({
+        id: MENU_READ_LINK,
+        title: 'Open link in PageLeaf Full Page Reader',
+        contexts: ['link']
+      });
+    } catch (err) {
+      console.error('PageLeaf failed to register context menus', err);
+    }
+  };
+  if (api.contextMenus.removeAll) {
+    let called = false;
+    const once = () => { if (called) return; called = true; createItems(); };
+    try {
+      const maybePromise = api.contextMenus.removeAll(once);
+      if (maybePromise && typeof maybePromise.then === 'function') {
+        maybePromise.then(once, once);
+      }
+    } catch {
+      once();
+    }
+  } else {
+    createItems();
+  }
+}
+
+if (api?.runtime?.onInstalled) {
+  api.runtime.onInstalled.addListener(registerContextMenus);
+}
+if (api?.runtime?.onStartup) {
+  api.runtime.onStartup.addListener(registerContextMenus);
+}
+if (api?.contextMenus?.onClicked) {
+  api.contextMenus.onClicked.addListener(async (info) => {
+    if (info.menuItemId !== MENU_SAVE_LINK && info.menuItemId !== MENU_READ_LINK) return;
+    const link = safeLinkURL(info.linkUrl);
+    if (!link) return;
+    const extra = info.menuItemId === MENU_READ_LINK ? '&view=reader' : '';
+    await api.tabs.create({ url: api.runtime.getURL(`app.html?import=${encodeURIComponent(link)}${extra}`) });
+  });
+}
+
 if (api?.commands?.onCommand) {
   api.commands.onCommand.addListener(async (command, tab) => {
     if (command !== 'quick-download') return;
