@@ -205,6 +205,8 @@
     const richContent=container.querySelectorAll('svg,math,canvas,video,iframe').length;
     container.querySelectorAll(cleanupSelector).forEach(n=>n.remove());
     container.querySelectorAll('noscript').forEach(n=>n.remove());
+    // X / Twitter pages are mostly avatars, icons and card thumbnails that cannot be fetched offline; leave them out.
+    if(host==='x.com'||host==='twitter.com')container.querySelectorAll('img,picture').forEach(n=>n.remove());
     const box=root.Pagebound.cleanHTML(container.innerHTML,base),info=root.Pagebound.inspect(box);
     if(!box.textContent.trim())throw fail('No article text survived extraction.','NEEDS_RENDERING');
     const canonical=root.Pagebound.safeURL(doc.querySelector('link[rel="canonical"]')?.getAttribute('href')||url,url);
