@@ -57,11 +57,31 @@ No Node/npm step is needed to install the extension.
 
 > Temporary Firefox add-ons unload when the browser restarts, which can clear IndexedDB queue data. Export any EPUBs you want to keep.
 
+## PDFs (shareholder letters, essays, reports)
+
+Open a PDF link in a tab and use the same controls: the popup button changes to **Convert PDF to EPUB now**, and `Command+Shift+K` works too. PageLeaf detects PDFs by their content type (or a `.pdf` address), reads the text layer with a bundled copy of [pdf.js](https://github.com/mozilla/pdf.js), and rebuilds the reading structure from page layout: wrapped lines become paragraphs, end-of-line hyphenation is repaired, running headers and page numbers are removed, paragraphs that cross a page break are rejoined, section titles become a nested table of contents, bullets become lists, number grids become real tables, and bold and italic text is preserved. The result goes through the same preview, editing, sanitising, EPUB and Kindle-email pipeline as web articles.
+
+Limits: images and charts are not carried over; footnotes are read in file order; the browser extension cannot fetch `file://` tabs, so for a PDF already on your computer open the reading queue and use **…or choose a PDF file from this computer** (or drag the file onto the page); it is converted locally and never uploaded. Every PDF import is marked *review required*. The first time you convert a PDF from a new website, PageLeaf asks you to click **Fetch full article** once to grant access to that site.
+
+### Scanned PDFs and multi-column pages
+
+A PDF that is just page images (a photocopied magazine article, an old report) has no text to read, so PageLeaf recognises the text itself with a bundled copy of [Tesseract](https://github.com/naptha/tesseract.js) (English). It runs entirely in your browser: the engine, its WebAssembly core and the language model ship inside the extension, and nothing is uploaded. Only pages without a text layer are recognised, at about three seconds a page, with progress shown while it works. Pages are read in true column order (left column, then right), including pages with illustrations or side-by-side tables.
+
+Recognition is not perfect, so scanned imports carry a warning. Prose is usually very accurate; numbers, names and small print can contain errors. Tables are the weak spot: where recognised cells do not line up, PageLeaf embeds a picture of that part of the original page instead, so the figures stay exactly as printed. A scanned file named like `Title by Author.pdf` takes its title and author from the name. Limits: English only; very large display type (a magazine headline) is often missed, which is why the file name is preferred for the title; drop-cap letters can be lost. Text-layer PDFs never use recognition, so they stay fast and exact.
+
+The extension is about 10 MB larger because of the bundled engine, and its content security policy gains `'wasm-unsafe-eval'` (WebAssembly only; JavaScript `eval` and inline scripts remain forbidden) and `connect-src 'self'` so the engine can read its own model.
+
+### Letter collections and the book layout
+
+A PDF that holds several letters (an annual-letters compilation, a partnership's reports) is split into one chapter per letter. Letters are found by their opening salutation ("To our shareholders:"), by a signature repeated at the end of each, or by a report masthead ("Interim Letter", "Annual Letter"); a single letter is never split. Chapters are titled by year (or by report type and period, such as "Interim Letter, June 2005"), and the signer becomes the author when the file names none. Check the titles: they are inferred from the text, and a letter that never mentions its year is numbered instead.
+
+In the reading queue, **Book layout (title page, chapters)** is on by default. It adds a title page (title, author, "24 letters · 1997–2020"), a contents page, chapter openings ("7 of 24"), indented justified paragraphs, a small-caps lead-in, ornamental section breaks and centred headings. Turn it off for the plain article layout. Quick-download and the keyboard shortcut always use the plain layout. Your reader's own font, size and margin settings still apply.
+
 ## Usage & Keyboard Shortcut
 
 - **Instant download:** press `Command+Shift+K` (`Ctrl+Shift+K` on Windows/Linux) or open the popup and click **Download EPUB now**. Manage shortcuts at `chrome://extensions/shortcuts`, `brave://extensions/shortcuts`, or Firefox `about:addons` → **Manage Extension Shortcuts**.
 - **Full-page reader view:** click **Read in full page view** in the popup to open the current article directly in a distraction-free editorial reader (or click **Full page view** inside the reading queue; press `Esc` or **← Back to queue** to exit).
-- **Reading queue & offline images:** click **Capture open page to queue** (or **Open reading queue** to paste any URL). Inside the queue, click **Download article images** to embed images offline, toggle **Remove unwanted blocks** to clean clutter with Undo, or select multiple articles to **Export collection**.
+- **Reading queue & offline images:** click **Capture open page to queue** (or **Open reading queue** to paste any URL). Importing a URL saves the article's images from its own site for offline reading automatically; images hosted on other sites (CDNs) are listed and saved when you click **Download article images**, which asks for access to those hosts. In the queue you can also toggle **Remove unwanted blocks** to clean clutter with Undo, or select multiple articles to **Export collection**.
 
 ## Optional: Email EPUBs to Kindle
 

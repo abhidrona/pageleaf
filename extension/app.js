@@ -1,6 +1,7 @@
 import {imageAsset} from './media.js';
 import {allArticles,putArticle,deleteArticle} from './db.js';
 import {articleURL,fetchArticle,renderedArticle} from './load.js';
+import {isPDFBytes,pdfToArticle} from './pdf.js';
 import {initDelivery} from './email-ui.js';
 const $=s=>document.querySelector(s), api=globalThis.browser || globalThis.chrome, engine=globalThis.PageLeaf || globalThis.Pagebound;
 function datePrefix(d=new Date()){return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;}
@@ -35,7 +36,7 @@ function setFullPage(enabled,{updateHistory=true}={}){
   }
   if(updateHistory)syncHistoryURL();
 }
-let articles=[],current=null,removing=false,undo=[],selected=new Set(),busy=false;
+let articles=[],current=null,removing=false,undo=[],selected=new Set(),busy=false,afterImport=null;
 const BLOCKS='p,h1,h2,h3,h4,h5,h6,li,figure,img,blockquote,pre,table';
 const setStatus=text=>{$('#status').textContent=text;};
 function showWarnings(messages){$('#warnings').hidden=!messages.length;$('#warnings').textContent=messages.join(' ');}
@@ -92,6 +93,7 @@ function renderArticle(){
   $('#reader-source').href=engine.safeURL(current.url)||'#';
   $('#reader-bar-meta').textContent=`${current.site} · ${Math.max(1,Math.ceil(current.words/220))} min read`;
   if(fullPage)document.title=`${current.title} · PageLeaf`;
+  const isPDF=current.extraction?.mode?.startsWith('pdf');for(const id of ['#render-again','#embed'])$(id).hidden=isPDF;
   $('#undo').disabled=!undo.length;showWarnings(current.warnings || []);
 }
 async function persist(){current.words=engine.inspect(engine.cleanHTML(current.html,current.url)).words;await putArticle(current);await refresh();}
@@ -106,7 +108,7 @@ $('#body').addEventListener('click',async e=>{
 });
 $('#undo').addEventListener('click',async()=>{if(!undo.length)return;current.html=undo.pop();await persist();renderArticle();setStatus('Removal undone.');});
 $('#delete').addEventListener('click',async()=>{if(!confirm(`Delete “${current.title}” from this browser?`))return;selected.delete(current.id);await deleteArticle(current.id);await refresh();openArticle(articles[0]?.id);});
-function setBusy(value){busy=value;for(const id of ['#download','#reader-download','#full-page','#send-email','#embed','#sample','#delete','#save-title','#remove-mode','#profile','#reader-profile','#font','#reader-font','#images','#import-button','#render-again'])$(id).disabled=value;updateCollection();}
+function setBusy(value){busy=value;for(const id of ['#book','#pdf-pick','#download','#reader-download','#full-page','#send-email','#embed','#sample','#delete','#save-title','#remove-mode','#profile','#reader-profile','#font','#reader-font','#images','#import-button','#render-again'])$(id).disabled=value;updateCollection();}
 async function importArticle(value,{granted=false,render=false}={}){
   if(busy)return;setBusy(true);
   try{
@@ -115,12 +117,12 @@ async function importArticle(value,{granted=false,render=false}={}){
     const progress=text=>{$('#import-status').textContent=text;};progress('Fetching the complete page from its URL…');
     let article;
     try{
-      article=render?await renderedArticle(url,api,progress):await fetchArticle(url);
+      article=render?await renderedArticle(url,api,progress):await fetchArticle(url,{onProgress:progress});
     }catch(error){
       if(!render&&error.code==='ACCESS_GATED'){
         progress('This page requires your browser session. Retrying with your signed-in session…');
         try{
-          article=await fetchArticle(url,{credentials:'include'});
+          article=await fetchArticle(url,{credentials:'include',onProgress:progress});
         }catch(authError){
           if(authError.code==='ACCESS_GATED'||authError.code==='NEEDS_RENDERING'){
             progress('Loading the full page in a background tab with your browser session…');
@@ -132,16 +134,55 @@ async function importArticle(value,{granted=false,render=false}={}){
       }else throw error;
     }
     await putArticle(article);await refresh();openArticle(article.id);
+    // Images the extension may already fetch (the article's own site) are saved now, so the book works offline straight away.
+    let imageNote='';
+    if(!article.extraction.mode?.startsWith('pdf')){
+      try{
+        const r=await embedImages(article,{ask:false,progress});
+        if(r.saved){await putArticle(article);await refresh();openArticle(article.id);}
+        imageNote=[r.saved?` ${r.saved} image${r.saved===1?'':'s'} saved offline.`:'',r.blocked.length?` Images hosted on ${hostList(r.blocked)} were not saved: click “Download article images” to allow them.`:'',r.failed?` ${r.failed} image${r.failed===1?'':'s'} could not be saved.`:''].join('');
+      }catch{/* images are optional; the text is already saved */}
+    }
     const note=article.extraction.accessGated?'The page still appears gated — sign in on the site first, then try Reload with page rendering or Capture open page.':article.extraction.status==='review_required'?'Review the completeness notes below.':'Ready to review and export.';
-    progress(`Loaded ${article.words.toLocaleString()} words from the article URL. ${note}`);
-  }catch(error){$('#import-status').textContent=`Article import failed: ${error.message}`;}finally{setBusy(false);}
+    progress(`Loaded ${article.words.toLocaleString()} words from the ${article.extraction.mode?.startsWith('pdf')?'PDF':'article URL'}. ${note}${imageNote}`);
+    return article;
+  }catch(error){$('#import-status').textContent=`Article import failed: ${error.message}`;afterImport=null;return null;}finally{setBusy(false);}
 }
-$('#import-form').addEventListener('submit',event=>{event.preventDefault();importArticle($('#article-url').value);});
+// Popup/shortcut hand-offs ask for a view or an immediate download once the import succeeds.
+async function importThenAct(value,opts){
+  const article=await importArticle(value,opts);
+  const action=afterImport;afterImport=null;
+  if(!article||!action)return article;
+  if(action.view==='reader'&&!fullPage)setFullPage(true);
+  if(action.download)await download([article]);
+  return article;
+}
+const MAX_PDF_BYTES=64*1024*1024;
+// Local PDFs never touch the network or need site permission: the file's bytes go straight to the converter.
+async function importPDFFile(file){
+  if(busy||!file)return;setBusy(true);
+  const progress=text=>{$('#import-status').textContent=text;};
+  try{
+    if(file.size>MAX_PDF_BYTES)throw new Error('The PDF is too large; no partial copy was saved.');
+    progress(`Reading ${file.name}…`);
+    const bytes=new Uint8Array(await file.arrayBuffer());
+    if(!isPDFBytes(bytes))throw new Error('That file is not a PDF.');
+    const article=await pdfToArticle(bytes,`file:///${encodeURIComponent(file.name)}`,{onProgress:progress});
+    article.extraction.fileSize=file.size;
+    await putArticle(article);await refresh();openArticle(article.id,{syncURL:false});
+    progress(`Loaded ${article.words.toLocaleString()} words from the PDF. Review the completeness notes below.`);
+  }catch(error){progress(`PDF import failed: ${error.message}`);}finally{setBusy(false);}
+}
+$('#pdf-pick').addEventListener('click',()=>$('#pdf-file').click());
+$('#pdf-file').addEventListener('change',event=>{const [file]=event.target.files;event.target.value='';importPDFFile(file);});
+document.addEventListener('dragover',event=>{if([...(event.dataTransfer?.types||[])].includes('Files'))event.preventDefault();});
+document.addEventListener('drop',event=>{const [file]=event.dataTransfer?.files||[];if(!file)return;event.preventDefault();importPDFFile(file);});
+$('#import-form').addEventListener('submit',event=>{event.preventDefault();importThenAct($('#article-url').value);});
 $('#render-again').addEventListener('click',()=>{if(current)importArticle(current.extraction?.finalURL||current.originalURL||current.url,{render:true});});
 async function download(items,title){
   setBusy(true);setStatus('Building your EPUB…');
   try{
-    const result=await engine.makeEPUB(items,{title,profile:$('#profile').value,images:$('#images').checked});
+    const result=await engine.makeEPUB(items,{title,profile:$('#profile').value,images:$('#images').checked,book:$('#book').checked});
     const url=URL.createObjectURL(new Blob([result.bytes],{type:'application/epub+zip'}));const a=document.createElement('a');a.href=url;const safeTitle=result.title.replace(/[\\/:*?"<>|\u0000-\u001f\u202a-\u202e\u2066-\u2069]/g,'-').replace(/^\.+/, '').slice(0,120).trim()||'reading';a.download=items.length===1?`${datePrefix()} - ${safeTitle}.epub`:`${safeTitle}.epub`;a.click();setTimeout(()=>URL.revokeObjectURL(url),60000);
     showWarnings([...new Set([...items.flatMap(a=>a.warnings || []),...result.warnings])]);setStatus(`EPUB exported (${(result.bytes.length/1024).toFixed(0)} KB). Upload it with Send to Kindle, or open it in an EPUB reader.`);
   }catch(error){setStatus(`Export failed: ${error.message}`);}finally{setBusy(false);}
@@ -153,28 +194,51 @@ $('#exit-full-page').addEventListener('click',()=>setFullPage(false));
 $('#reader-profile').addEventListener('change',()=>{$('#profile').value=$('#reader-profile').value;renderArticle();});
 $('#reader-font').addEventListener('change',()=>{$('#font').value=$('#reader-font').value;renderArticle();});
 document.addEventListener('keydown',(event)=>{if(event.key==='Escape'&&fullPage&&!document.querySelector('dialog[open]'))setFullPage(false);});
-const emailDelivery=await initDelivery({engine,setBusy,setStatus,showWarnings,getOptions:()=>({profile:$('#profile').value,images:$('#images').checked})});
+const emailDelivery=await initDelivery({engine,setBusy,setStatus,showWarnings,getOptions:()=>({profile:$('#profile').value,images:$('#images').checked,book:$('#book').checked})});
 $('#send-email').addEventListener('click',()=>{if(!busy&&current)emailDelivery.send([current]);});
 $('#collection').addEventListener('click',()=>$('#collection-dialog').showModal());
 $('#collection-dialog').addEventListener('close',()=>{const action=$('#collection-dialog').returnValue;if(['export','email'].includes(action)){const items=articles.filter(a=>selected.has(a.id)).sort((a,b)=>a.savedAt-b.savedAt),title=$('#collection-title').value.trim()||'My reading collection';if(action==='email')emailDelivery.send(items,title);else download(items,title);}});
+/* Saves an article's remote images for offline use. `ask:true` (the button) may prompt for access to the image hosts; `ask:false`
+   (import) only uses access already granted, so a first import never interrupts the user with a prompt. */
+async function embedImages(target,{ask,progress}){
+  const box=engine.cleanHTML(target.html,target.url);
+  const sources=[...new Set([...box.querySelectorAll('img')].map(i=>i.getAttribute('src')).filter(s=>/^https?:/.test(s||'')))];
+  const missing=sources.filter(s=>!target.assets?.[s]);
+  const result={saved:0,failed:0,blocked:[],denied:false,wanted:missing.length};
+  if(!missing.length)return result;
+  const originOf=s=>{try{return new URL(s).origin;}catch{return null;}};
+  let wanted=missing.slice(0,60);
+  const origins=[...new Set(wanted.map(originOf).filter(Boolean))];
+  if(api?.permissions){
+    if(ask){
+      const granted=await api.permissions.request({origins:origins.map(o=>`${o}/*`)});
+      if(!granted){result.denied=true;result.blocked=origins;return result;}
+    }else{
+      const allowed=new Set();
+      for(const o of origins){try{if(await api.permissions.contains({origins:[`${o}/*`]}))allowed.add(o);}catch{/* treat as not allowed */}}
+      result.blocked=origins.filter(o=>!allowed.has(o));
+      wanted=wanted.filter(s=>allowed.has(originOf(s)));
+    }
+  }
+  target.assets ||= {};let total=Object.values(target.assets).reduce((n,a)=>n+a.base64.length*0.75,0);
+  for(const [i,src] of wanted.entries()){
+    progress(`Saving image ${i+1} of ${wanted.length}…`);
+    try{const asset=await imageAsset(src);if(total+asset.base64.length*0.75>20*1024*1024)throw new Error('Article image budget exceeded.');target.assets[src]=asset;total+=asset.base64.length*0.75;result.saved+=1;}catch{result.failed+=1;}
+  }
+  result.failed+=Math.max(0,missing.length-60);
+  return result;
+}
+const hostList=origins=>origins.map(o=>new URL(o).hostname).slice(0,3).join(', ');
 $('#embed').addEventListener('click',async()=>{
   if(!current || busy)return;
-  const target=current,box=engine.cleanHTML(target.html,target.url);const sources=[...new Set([...box.querySelectorAll('img')].map(i=>i.getAttribute('src')).filter(Boolean))];
-  const missing=sources.filter(s=>!target.assets?.[s]);
-  if(!missing.length){setStatus('All article images are already available offline.');return;}
-  const origins=[...new Set(missing.slice(0,60).filter(s=>/^https?:/.test(s)).map(s=>new URL(s).origin+'/*'))];
-  if(origins.length&&api?.permissions){
-    try{const granted=await api.permissions.request({origins});if(!granted){setStatus('Image access was not granted. Text export is still available.');return;}}catch(error){setStatus(`Could not request image access: ${error.message}`);return;}
-  }
-  setBusy(true);target.assets ||= {};let done=0,failed=0,total=Object.values(target.assets).reduce((n,a)=>n+a.base64.length*0.75,0);
+  const target=current;setBusy(true);
   try{
-    for(const src of missing.slice(0,60)){
-      setStatus(`Saving image ${done+failed+1} of ${Math.min(60,missing.length)}…`);
-      try{const asset=await imageAsset(src);if(total+asset.base64.length*0.75>20*1024*1024)throw new Error('Article image budget exceeded.');target.assets[src]=asset;total+=asset.base64.length*0.75;done++;}catch{failed++;}
-    }
-    failed+=Math.max(0,missing.length-60);await putArticle(target);await refresh();
+    const r=await embedImages(target,{ask:true,progress:setStatus});
+    if(r.denied){setStatus('Image access was not granted. Text export is still available.');return;}
+    if(!r.wanted){setStatus('All article images are already available offline.');return;}
+    await putArticle(target);await refresh();
     if(current?.id===target.id){current=target;renderArticle();}
-    setStatus(`${done} images saved offline.${failed?` ${failed} could not be saved; their positions will be marked in the EPUB.`:''}`);
+    setStatus(`${r.saved} images saved offline.${r.failed?` ${r.failed} could not be saved; their positions will be marked in the EPUB.`:''}`);
   }catch(error){setStatus(`Could not save images: ${error.message}`);}finally{setBusy(false);}
 });
 $('#sample').addEventListener('click',async()=>{
@@ -182,4 +246,12 @@ $('#sample').addEventListener('click',async()=>{
 });
 await refresh();const requested=params.get('id');if(prefillURL)setArticleURL(prefillURL);if(articles.length)openArticle(articles.some(a=>a.id===requested)?requested:articles[0].id,{syncURL:!prefillURL});
 if(initialFullPage&&current)setFullPage(true,{updateHistory:false});
-if(pendingImport){history.replaceState(null,'',current?`?id=${encodeURIComponent(current.id)}`:'app.html');setArticleURL(pendingImport);await importArticle(pendingImport,{granted:true});}
+if(pendingImport){
+  history.replaceState(null,'',current?`?id=${encodeURIComponent(current.id)}`:'app.html');setArticleURL(pendingImport);
+  afterImport={view:params.get('view')==='reader'?'reader':null,download:params.get('download')==='1'};
+  // activeTab does not carry over to this page, so a first visit to a site needs one real click to grant access.
+  let granted=true;
+  try{if(api?.permissions?.contains)granted=await api.permissions.contains({origins:[new URL(pendingImport).origin+'/*']});}catch{granted=false;}
+  if(granted)await importThenAct(pendingImport,{granted:true});
+  else{$('#import-status').textContent=`Click “Fetch full article” to allow access to ${new URL(pendingImport).hostname} and convert this page.`;$('#import-button').focus();}
+}

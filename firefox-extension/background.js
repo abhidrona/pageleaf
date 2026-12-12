@@ -36,6 +36,13 @@ async function runQuickDownload(tab) {
     return;
   }
 
+  // PDFs cannot be scripted and a worker has no DOM: convert them in the app page, which downloads when ready.
+  const openByURL = () => api.tabs.create({ url: api.runtime.getURL(`app.html?import=${encodeURIComponent(url)}&download=1`) });
+  if (/\.pdf$/i.test((() => { try { return new URL(url).pathname; } catch { return ''; } })())) {
+    await openByURL();
+    return;
+  }
+
   try {
     await api.scripting.executeScript({
       target: { tabId: target.id },
@@ -43,6 +50,8 @@ async function runQuickDownload(tab) {
     });
   } catch (err) {
     console.error('PageLeaf failed to inject quick-download script', err);
+    // Browser-owned viewers (such as the built-in PDF viewer) refuse injection: fetch by URL instead.
+    if (url) await openByURL();
   }
 }
 

@@ -68,3 +68,14 @@ CHROMIUM_PATH=/path/to/chromium npm run test:expanded-layout
 ```
 
 Python 3 is required for downloading. The browser image/layout scripts require Playwright and a Chromium executable; install Playwright separately if the environment does not provide it. EPUBCheck is an additional validator and is not bundled.
+
+
+## Live blog evaluation (real sites, real browser)
+
+`npm run eval:live-blogs` (needs Playwright and `CHROMIUM_PATH`; run `npm run build` first) imports 19 articles through the built extension in Chromium: seven Paul Graham essays, three Sam Altman posts and nine popular WordPress-style essays (Farnam Street, Slate Star Codex, Joel on Software, Ribbonfarm, Stratechery, Collaborative Fund, James Clear, Mark Manson). Host access is granted for the article origins only, as a real user would grant it, so CDN-hosted images stay blocked. For each article it reports:
+
+- **Paragraph coverage**: the share of the page's own rendered paragraphs found in the exported EPUB. Misses are classified as site chrome (menus, subscribe boxes, related-post teasers, author bios) or real prose; only real prose counts against the extractor.
+- **Emphasis**: words that render bold or italic on the page against words in `strong`/`em` in the EPUB.
+- Clutter words, embedded images against placeholders, headings and tables.
+
+Run EPUBCheck on the resulting files. Sites change, so a failure here is a prompt to look, not proof of a regression; unreachable URLs are reported as such. PDFs are checked the same way against their own text layer (share of source words present in the book), plus EPUBCheck; scanned files have no text layer, so they are judged by reading them.

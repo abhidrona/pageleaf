@@ -7,6 +7,7 @@ const dom=new JSDOM('<p>This open document is unrelated to the requested article
 globalThis.document=dom.window.document;globalThis.DOMParser=dom.window.DOMParser;globalThis.Readability=Readability;globalThis.DOMPurify=purify(dom.window);
 await import('../src/core.js');await import('../src/extract.js');
 const {fetchArticle,articleURL}=await import('../src/load.js');
+const pdfjs=await import('pdfjs-dist/legacy/build/pdf.mjs');
 const fullText='The entire article is fetched independently, including the final paragraph and its note. '.repeat(12);
 test('URL import uses the fetched response and retains final paragraph and legacy note links',async()=>{
   let requested;
@@ -18,7 +19,8 @@ test('URL import uses the fetched response and retains final paragraph and legac
 test('oversized, failed and non-HTML responses are rejected without returning a partial article',async()=>{
   await assert.rejects(fetchArticle('https://example.com/full',{maxBytes:20,fetcher:async()=>new Response(fullText,{headers:{'content-type':'text/html'}})}),/too large/);
   await assert.rejects(fetchArticle('https://example.com/full',{fetcher:async()=>new Response('Unavailable',{status:403})}),/HTTP 403/);
-  await assert.rejects(fetchArticle('https://example.com/full',{fetcher:async()=>new Response('PDF',{headers:{'content-type':'application/pdf'}})}),/does not return an HTML article/);
+  await assert.rejects(fetchArticle('https://example.com/full',{pdfjs,fetcher:async()=>new Response('PDF',{headers:{'content-type':'application/pdf'}})}),/could not be read as a PDF/);
+  await assert.rejects(fetchArticle('https://example.com/full',{fetcher:async()=>new Response('x',{headers:{'content-type':'image/png'}})}),/does not return an HTML article/);
   assert.throws(()=>articleURL('file:///private'),/HTTP/);assert.throws(()=>articleURL('https://user:pass@example.com'),/credentials/);
 });
 test('a JavaScript shell asks for rendering instead of saving loading text as an article',async()=>{
