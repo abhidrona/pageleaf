@@ -181,3 +181,16 @@ test('a title wrapped as <div><h2><a>Title</a></h2></div> at the top of the body
   const x=(await (await JSZip.loadAsync(out.bytes)).file('OEBPS/article-1.xhtml').async('string')).replace(/^[\s\S]*<body>/,'');
   assert.equal((x.match(/readable article/g)||[]).length,1);
 });
+
+test('posts from X / Twitter carry no images, so no "image unavailable" placeholders appear',async()=>{
+  const {JSDOM:J}=await import('jsdom');const {Readability}=await import('@mozilla/readability');globalThis.Readability=Readability;await import('../src/extract.js');
+  for(const host of ['x.com','twitter.com','www.x.com']){
+    const url=`https://${host}/levie/status/1`;
+    const d=new J(`<html><head><title>Aaron Levie on X</title></head><body><article><img src="https://pbs.twimg.com/profile_images/1/a.jpg" alt="@levie"><p>${PROSE}</p><img src="https://pbs.twimg.com/media/b.jpg" alt="Box"></article></body></html>`,{url});
+    const a=globalThis.PageboundExtract.fromDocument(d.window.document,url,{mode:'url'});
+    assert.ok(!/<img/i.test(a.html),host);
+    assert.match(a.html,/ordinary article prose/);
+  }
+  const other=await extractFrom(`<html><head><title>T</title></head><body><article><p>${PROSE}</p><img src="https://example.com/p.png" alt="p"></article></body></html>`);
+  assert.match(other.html,/<img/i);
+});
