@@ -18,13 +18,18 @@
     "mail": "node server/mail-service.mjs",
     "test:email-ui": "node scripts/email-smoke.mjs",
     "package:mail": "node scripts/package-mail-service.mjs",
-    "package:source": "node scripts/package-source.mjs"
+    "package:source": "node scripts/package-source.mjs",
+    "eval:live-blogs": "node scripts/live-eval-blogs.mjs"
   },
   "dependencies": {
     "@mozilla/readability": "0.6.0",
+    "@tesseract.js-data/eng": "1.0.0",
     "dompurify": "3.5.1",
     "jszip": "3.10.1",
-    "nodemailer": "10.6.3"
+    "nodemailer": "10.6.3",
+    "pdfjs-dist": "6.5.438",
+    "tesseract.js": "7.0.0",
+    "tesseract.js-core": "7.0.0"
   },
   "devDependencies": {
     "jsdom": "26.1.0",

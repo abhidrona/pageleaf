@@ -84,9 +84,29 @@
     [...section.querySelectorAll('font,center')].reverse().forEach(n=>n.replaceWith(...n.childNodes));
     return section;
   }
+  // A byline is a person or publication. Pages also expose "About the author.", "Posted on …" or a bare timestamp in the
+  // same slot, so those are rejected and the page's own author metadata is used instead.
+  const cleanByline=text=>{
+    const t=String(text||'').replace(/\s+/g,' ').trim().replace(/^by\s+/i,'');
+    if(!t||t.length>80)return '';
+    if(/^(about|posted|published|updated|written|share|follow|subscribe|filed|categor|tags?)\b/i.test(t))return '';
+    if(/\d{4}-\d{2}-\d{2}|\b(19|20)\d\d\b.*\d{1,2}:\d{2}|^\W*\d/.test(t))return '';
+    return t;
+  };
+  function jsonLdAuthor(doc){
+    for(const script of doc.querySelectorAll('script[type="application/ld+json"]')){
+      try{
+        const data=JSON.parse(script.textContent),nodes=Array.isArray(data)?data:[data,...(data['@graph']||[])];
+        for(const node of nodes){const a=Array.isArray(node?.author)?node.author[0]:node?.author;const name=typeof a==='string'?a:a?.name;if(name)return name;}
+      }catch{/* malformed metadata is common; ignore it */}
+    }
+    return '';
+  }
+  const sameTitle=(a,b)=>{const n=t=>String(t||'').toLowerCase().replace(/[^a-z0-9]+/g,'');const x=n(a),y=n(b);return x.length>=6&&(x===y||y.startsWith(x)||x.startsWith(y));};
   function fromDocument(source,url,{mode='url',selection}={}){
     const doc=source.cloneNode(true),parsedURL=new URL(url),host=parsedURL.hostname.replace(/^www\./,'');
-    const base=source.baseURI && /^https?:/.test(source.baseURI)?source.baseURI:url;
+    // A fetched document's base is the URL it was fetched from; a live page's own baseURI also honours its <base> tag.
+    const base=mode==='url'?url:(source.baseURI && /^https?:/.test(source.baseURI)?source.baseURI:url);
     const liveImages=[...source.querySelectorAll('img')];
     [...doc.querySelectorAll('img')].forEach((img,i)=>{
       const original=liveImages[i];
@@ -97,6 +117,19 @@
       img.removeAttribute('srcset');img.removeAttribute('loading');
     });
     doc.querySelectorAll('a[name]').forEach(a=>{if(!a.id)a.id=a.getAttribute('name');});
+    // Class-driven emphasis is only visible in a live page's computed style; record it before Readability strips styling.
+    if(mode==='browser'&&source.defaultView?.getComputedStyle){
+      const view=source.defaultView,sel='span,font,a,label,mark,cite,q,small,u,td,li,p,blockquote';
+      const live=[...source.querySelectorAll(sel)],copy=[...doc.querySelectorAll(sel)];
+      live.forEach((el,i)=>{
+        const target=copy[i];if(!target||!el.parentElement||!el.textContent.trim())return;
+        const now=view.getComputedStyle(el),before=view.getComputedStyle(el.parentElement);
+        const bold=w=>/^(bold|bolder)$/i.test(w)||Number(w)>=600,italic=v=>/^(italic|oblique)/i.test(v);
+        const css=[bold(now.fontWeight)&&!bold(before.fontWeight)?'font-weight:700':'',italic(now.fontStyle)&&!italic(before.fontStyle)?'font-style:italic':''].filter(Boolean).join(';');
+        if(css)target.setAttribute('style',[target.getAttribute('style')?.trim().replace(/;$/,''),css].filter(Boolean).join(';'));
+      });
+    }
+    root.Pagebound.emphasizeDOM(doc.body);
     let reader;try{reader=new root.Readability(doc.cloneNode(true),{charThreshold:150,keepClasses:false}).parse();}catch{}
     let container=null,extractor='readability',known=false;
 
@@ -177,7 +210,12 @@
     const canonical=root.Pagebound.safeURL(doc.querySelector('link[rel="canonical"]')?.getAttribute('href')||url,url);
     const canonicalURL=new URL(canonical);canonicalURL.hash='';
     const title=reader?.title||source.title||parsedURL.hostname;
-    const author=reader?.byline||doc.querySelector('meta[name="author"]')?.content||(host==='paulgraham.com'?'Paul Graham':host==='martinfowler.com'?'Martin Fowler':'');
+    const metaAuthor=doc.querySelector('meta[name="author"]')?.content,articleAuthor=doc.querySelector('meta[property="article:author"]')?.content;
+    const author=cleanByline(reader?.byline)||cleanByline(metaAuthor)||cleanByline(/^https?:/.test(articleAuthor||'')?'':articleAuthor)||cleanByline(jsonLdAuthor(doc))||cleanByline(doc.querySelector('[rel="author"]')?.textContent)||(host==='paulgraham.com'?'Paul Graham':host==='martinfowler.com'?'Martin Fowler':'');
+    // The page's own title heading, repeated at the top of the body, is shown by the reader and the EPUB already.
+    // A leading element whose entire text is the title: a bare heading, or a thin wrapper around one (<div><h2><a>…).
+    const lead=box.firstElementChild;
+    if(lead&&sameTitle(lead.textContent,title)&&(/^H[1-3]$/.test(lead.tagName)||(lead.querySelector('h1,h2,h3')&&lead.textContent.trim().length<=title.length*1.3+10)))lead.remove();
     const signals=[];
     if(accessGated)signals.push('This page appears gated behind a login or membership wall. Sign in on the site in your browser, then use Reload with page rendering or Capture open page.');
     if(doc.querySelector('link[rel="next"]'))signals.push('Possible pagination: all pages have not been verified.');

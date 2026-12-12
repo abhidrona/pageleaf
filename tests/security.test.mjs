@@ -173,8 +173,10 @@ test('extension manifests enforce strict CSP without unsafe-inline and app.js na
   for (const manifestPath of ['extension/manifest.json', 'firefox-extension/manifest.json']) {
     const manifest = JSON.parse(await readFile(path.join(root, manifestPath), 'utf8'));
     const csp = manifest.content_security_policy.extension_pages;
-    assert.doesNotMatch(csp, /unsafe-inline|unsafe-eval/);
-    assert.match(csp, /script-src 'self'/);
+    // JavaScript eval and inline scripts stay forbidden. 'wasm-unsafe-eval' allows only WebAssembly compilation (the bundled
+    // OCR engine) and adds no remote script source.
+    assert.doesNotMatch(csp, /unsafe-inline|'unsafe-eval'/);
+    assert.match(csp, /script-src 'self' 'wasm-unsafe-eval';/);
     assert.match(csp, /object-src 'none'/);
     assert.match(csp, /base-uri 'none'/);
     assert.match(csp, /form-action 'self'/);
